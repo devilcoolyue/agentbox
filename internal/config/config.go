@@ -1105,7 +1105,7 @@ func (c *Config) GetTerminalTips() TerminalTips {
 }
 
 // Price resolves the rate sheet for one usage row: exact model id first, then
-// the agent name as the catch-all. The bool is false when nothing matches, so
+// the agent fallback when applicable. The bool is false when nothing matches, so
 // callers can tell "no price configured" from "configured as free".
 func (c *Config) Price(agent, model string) (ModelPrice, bool) {
 	p, _, ok := c.PriceLookup(agent, model)
@@ -1132,11 +1132,26 @@ func LookupPrice(prices map[string]ModelPrice, agent, model string) (ModelPrice,
 			return p, base, true
 		}
 	}
+	// A named third-party model does not inherit the Codex rate. Older
+	// events without a model still use the configured agent fallback.
+	if agent == AgentCodex && model != "" && !IsOpenAIModelID(model) {
+		return ModelPrice{}, "", false
+	}
 	if p, ok := prices[agent]; ok && agent != "" {
 		return p, agent, true
 	}
 	return ModelPrice{}, "", false
 }
+
+// IsOpenAIModelID matches the canonical OpenAI model families used by the
+// price catalog. It classifies IDs for pricing, not the origin of a request.
+func IsOpenAIModelID(id string) bool {
+	name := strings.ToLower(strings.TrimSpace(id))
+	return strings.HasPrefix(name, "gpt-") || strings.HasPrefix(name, "chatgpt-") ||
+		strings.HasPrefix(name, "codex-") || openAIReasoning.MatchString(name)
+}
+
+var openAIReasoning = regexp.MustCompile(`^o[134](?:-|$)`)
 
 // modelDateSuffix 匹配模型 id 末尾的 -YYYYMMDD 快照日期。
 var modelDateSuffix = regexp.MustCompile(`-\d{8}$`)

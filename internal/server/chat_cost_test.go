@@ -16,17 +16,18 @@ import (
 
 func TestChatCostMatchesSettlementLiveAndHistory(t *testing.T) {
 	for _, tc := range []struct {
-		name, agent, line, source string
-		pricing                   bool
-		cost                      int64
-		partial                   bool
+		name, agent, model, line, source string
+		pricing                          bool
+		cost                             int64
+		partial                          bool
 	}{
-		{"codex cached and reasoning", "codex", `{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":100,"reasoning_output_tokens":90}}`, "table", true, 1800, false},
-		{"claude submodels", "claude", `{"type":"assistant","message":{"id":"msg-main","model":"main","usage":{"input_tokens":100}}}
+		{"codex cached and reasoning", "codex", "gpt-5.5-codex", `{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":100,"reasoning_output_tokens":90}}`, "table", true, 1800, false},
+		{"claude submodels", "claude", "fixture", `{"type":"assistant","message":{"id":"msg-main","model":"main","usage":{"input_tokens":100}}}
 {"type":"assistant","message":{"id":"msg-child","model":"child","usage":{"input_tokens":20}}}`, "table", true, 240, false},
-		{"claude message pricing", "claude", `{"type":"assistant","message":{"id":"msg-main","model":"main","usage":{"input_tokens":100,"output_tokens":100}}}`, "table", true, 1200, false},
-		{"codex unpriced", "codex", `{"type":"turn.completed","usage":{"input_tokens":100}}`, "unpriced", false, 0, true},
-		{"claude unpriced", "claude", `{"type":"assistant","message":{"id":"msg-main","model":"main","usage":{"input_tokens":100}}}`, "unpriced", false, 0, true},
+		{"claude message pricing", "claude", "fixture", `{"type":"assistant","message":{"id":"msg-main","model":"main","usage":{"input_tokens":100,"output_tokens":100}}}`, "table", true, 1200, false},
+		{"codex unpriced", "codex", "gpt-5.5-codex", `{"type":"turn.completed","usage":{"input_tokens":100}}`, "unpriced", false, 0, true},
+		{"codex third-party unpriced", "codex", "vendor/custom-model", `{"type":"turn.completed","usage":{"input_tokens":100}}`, "unpriced", true, 0, true},
+		{"claude unpriced", "claude", "fixture", `{"type":"assistant","message":{"id":"msg-main","model":"main","usage":{"input_tokens":100}}}`, "unpriced", false, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, sess := newTestServer(t)
@@ -41,9 +42,9 @@ func TestChatCostMatchesSettlementLiveAndHistory(t *testing.T) {
 			}
 			s.chat = newChatManager(s)
 			room := s.chat.room(sess.ID)
-			room.activeTurn(t).recordChat(logEntry{Kind: "user", Text: "fixture", Turn: &chatTurnMetadata{ID: "turn", Model: "fixture"}}, "user_message", "")
+			room.activeTurn(t).recordChat(logEntry{Kind: "user", Text: "fixture", Turn: &chatTurnMetadata{ID: "turn", Model: tc.model}}, "user_message", "")
 			tid := s.activeThread(sess)
-			base := store.UsageEvent{User: sess.User, SessionID: sess.ID, ThreadID: tid, TurnID: "turn", Agent: tc.agent, Model: "fixture", Kind: store.UsageKindChat}
+			base := store.UsageEvent{User: sess.User, SessionID: sess.ID, ThreadID: tid, TurnID: "turn", Agent: tc.agent, Model: tc.model, Kind: store.UsageKindChat}
 			var tally usageTally
 			for _, line := range strings.Split(tc.line, "\n") {
 				tally.Observe(base, []byte(line))
