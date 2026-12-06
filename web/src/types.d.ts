@@ -1827,3 +1827,42 @@ export interface ThemesResponse {
 }
 /** 写接口失败时的 theme_error（theme.ValidationError） */
 export interface ThemeProblem { code: string; token?: string; section?: string; }
+
+/** termrecord.Event：终端记录里的一件事。at 是它在 transcript 里的字节位置 */
+export interface RecordEvent {
+  at: number;
+  n?: number;
+  kind: "user" | "text" | "tool" | "result" | "stop" | "turn" | "compact";
+  ts?: number;
+  id?: string;
+  name?: string;
+  text?: string;
+  detail?: string;
+  /** 只有 AskUserQuestion / TodoWrite 带完整输入 */
+  input?: unknown;
+  bad?: boolean;
+  /** Claude 忙的时候插进来的话，属于同一轮 */
+  queued?: boolean;
+  ms?: number;
+}
+/** AskUserQuestion 里的一个问题 */
+export interface RecordQuestion { question: string; multiSelect?: boolean; options: { label: string; description?: string }[]; }
+/** termrecord.Page：GET …/term-record/{conversation}/older */
+export interface RecordPage { events: RecordEvent[]; from: number; next: number; }
+/** server.recordTerminal：终端里的 Claude 在哪个对话、什么状态（busy / idle / waiting；shell = 它空着，但有命令在后台跑） */
+export interface RecordTerminal { conversation: string; status: string; waiting?: string; since?: number; }
+/** server.recordAgent */
+export interface RecordAgent { id: string; tool: string; name: string; state?: "done" | "stopped"; doing?: string; call?: string; ts?: number; }
+/** server.recordMessage：GET …/term-record/stream 推来的一帧，只带变了的部分 */
+export interface RecordMessage {
+  type: "log" | "state" | "agents" | "tasks";
+  conversation?: string;
+  reset?: boolean;
+  from?: number;
+  next?: number;
+  events?: RecordEvent[];
+  terminals?: Record<string, RecordTerminal>;
+  now?: number;
+  agents?: RecordAgent[];
+  tasks?: ChatTask[];
+}

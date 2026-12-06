@@ -178,6 +178,7 @@ type Server struct {
 	usageOnce sync.Once
 	usage     *usage.Service
 	usageLive *usageLiveHub
+	records   *termRecords // 终端页「记录」视图
 }
 
 func New(cfg *config.Config) (*Server, error) { return NewContext(context.Background(), cfg) }
@@ -244,6 +245,7 @@ func NewContext(ctx context.Context, cfg *config.Config) (*Server, error) {
 		},
 	}
 
+	s.records = s.newTermRecords()
 	dock.SetToolCacheIdentity(func(name string) (string, error) {
 		user, ok := st.GetUser(name)
 		if !ok || user.CreatedAt.IsZero() {
@@ -552,6 +554,9 @@ func (s *Server) routes() *http.ServeMux {
 	mux.Handle("POST /api/sessions/{id}/browser/clipboard", s.auth(s.withSession(s.handleBrowserClipboard)))
 	mux.Handle("GET /api/sessions/{id}/browser/desktop", s.auth(s.withSession(s.handleBrowserWS)))
 	mux.Handle("GET /api/sessions/{id}/term", s.auth(s.withSession(s.handleTermWS)))
+	mux.Handle("GET /api/sessions/{id}/term-record/stream", s.auth(s.withSession(s.handleTermRecordStream)))
+	mux.Handle("GET /api/sessions/{id}/term-record/{conversation}/older", s.auth(s.withSession(s.handleTermRecordOlder)))
+	mux.Handle("POST /api/sessions/{id}/term-record/{terminal}/input", s.auth(s.withSession(s.handleTermRecordInput)))
 	mux.Handle("GET /api/sessions/{id}/chat", s.auth(s.withSession(s.handleChatWS)))
 	mux.Handle("PUT /api/sessions/{id}/chat/requests/{request}", s.auth(s.withSession(s.handleChatRequestPut)))
 	mux.Handle("GET /api/sessions/{id}/chat/requests/{request}", s.auth(s.withSession(s.handleChatRequestGet)))

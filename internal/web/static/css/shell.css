@@ -509,7 +509,7 @@
 /* 区域滚动容器滚到头时在自己身上回弹（iOS）或拉伸（Android），不串到外层：文档本身不滚
  * （base.css），用户拉到顶或底能看到「到头了」，顶栏不跟着动。 */
 :is(.chat-log, .chat-hero, .tp-list, .empty, .set-content, .ext-body, .tun-body, .files-list,
-    .changes-list, .changes-diff, .skills-list, .skills-detail, #mcp-content) { overscroll-behavior: contain; }
+    .changes-list, .changes-diff, .skills-list, .skills-detail, #mcp-content, .tr-log) { overscroll-behavior: contain; }
 /* 内容不满一屏时没有原生回弹，responsive.ts 用 --pull-y 让内容跟手位移、松手弹回。
  * 移的是子元素：区域本身留在原地并裁掉越界部分，不会盖到上方的栏。 */
 .pull-bounce > * { transform: translateY(var(--pull-y, 0px)); }

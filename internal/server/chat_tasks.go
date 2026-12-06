@@ -142,15 +142,20 @@ func openPlan(tasks []listedTask, starts []time.Time) []listedTask {
 // open. The directory belongs to the container, so every file goes through
 // the pinned root and only regular files of bounded size are read.
 func (s *Server) readChatTasks(sess store.Session, id string, starts []time.Time) (chatTasksView, error) {
-	view := chatTasksView{Tasks: []chatTask{}}
 	root, err := s.openDataDir(filepath.Join(s.homeDir(sess), ".claude", "tasks", id))
 	if errors.Is(err, fs.ErrNotExist) {
-		return view, nil
+		return chatTasksView{Tasks: []chatTask{}}, nil
 	}
 	if err != nil {
-		return view, err
+		return chatTasksView{Tasks: []chatTask{}}, err
 	}
 	defer root.Close()
+	return readTaskDir(root, starts)
+}
+
+// readTaskDir reads one conversation's task files.
+func readTaskDir(root *safefs.Root, starts []time.Time) (chatTasksView, error) {
+	view := chatTasksView{Tasks: []chatTask{}}
 	entries, err := root.ReadDirLimit(".", 4*chatTasksMax)
 	if err != nil {
 		return view, err

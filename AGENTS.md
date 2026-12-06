@@ -665,6 +665,21 @@ data/
   只作用于当前标签。服务端以 4005 关闭（终端已关闭）与其他 4000–4999 一样不自动重连。回归
   `scripts/test-term-tabs.mjs`（经 `test-browser.mjs`，合成 API）；放在终端用例最后，结束时只剩主终端——
   前面的用例按「页面只有一个 xterm」写选择器。
+- 终端的「记录」视图（`term-record.ts`，后端 `server/term_record.go` + `internal/termrecord`）：同一个标签的另一种看法，
+  不起任何 CLI 进程。内容来自 CLI 写在会话 home 里的 transcript（宿主机直接读，经 `safefs`），状态来自
+  `~/.claude/sessions/<pid>.json`（只读数字文件名的 `.json`，同目录的 `.key` 含令牌，不碰），哪个 pid 在哪个终端由容器内
+  `recordLocate` 脚本按 tmux pane 对上。
+  - **不变量：用户往上翻着的时候，记录区的 DOM 和滚动位置都不能变**——新事件进 `held` 只计数，收起过程、子代理状态、
+    耗时也等回到底部再画。回归会比对 `innerHTML` 与 `scrollTop`。
+  - 看记录时关掉这个空间所有 Claude 标签的 PTY 连接（不传画面，也不顶掉另一台设备），`S.term`/`S.fit` 置空。
+  - 输入是往原 tmux pane 逐段 `send-keys -l`，换行用 `C-j`，不用括号粘贴：多行粘贴会被 Claude Code 包成 `<pasted_content>`。
+    每段末尾的 `;` 要转义，否则被 tmux 当分隔符吃掉。输入前退出 tmux 复制模式、清掉输入行残留，并重新核对对话 id 与状态。
+  - 停止就是一次 Esc，后台子代理照 CLI 自己的规矩继续跑，界面不要说它们停了。还没开口就停下时 CLI 不写中断记录，
+    前端按「只有一句话、没有任何输出」补「已停下」。
+  - 状态有 `busy` / `idle` / `waiting` / `shell`（停在输入框，但有命令在后台跑，可以照常输入）。以上在 Claude Code 2.1.337
+    实测；这些文件是 CLI 的内部格式，升级后认不出的状态显示「请在终端里操作」。
+  - 额度见底时拒绝发送和选择，停止放行。回归 `scripts/test-term-record.mjs`（经 `test-browser.mjs`，单独跑设
+    `AGENTBOX_BROWSER_ONLY_TERM_RECORD=1`）与 `internal/server/term_record_test.go`（本机 tmux）。
 - 程序复制的文字（`term-clipboard.ts`）：Claude Code 在 tmux 里复制走 `tmux load-buffer -w`，tmux 经 OSC 52 交给 xterm；shell 里拖选、双击/三击是 tmux 自己的复制，靠 `set-clipboard external` 同样经 OSC 52 送出（off 时只进 tmux 缓冲区）。该项除了写在 `images/agent/tmux.conf`，服务端每次接入（主终端 `termCommand`、桌面独立终端 attach）都在 tmux 命令后串一句 `set -s set-clipboard external`（`termws.go` 的 `tmuxClipboard`）：网页镜像更新不会重新拷 tmux.conf，老镜像与已在跑的 tmux 服务也照样生效。xterm.js 不认 52，由 `parser.registerOscHandler(52)` 写进浏览器剪贴板。只写不读（查询不回应），只认用户在终端里按下/拖选/按键后 3 秒内的请求，防 Agent 静默改写本机剪贴板；`set-clipboard` 不能开成 on——external 下程序直接打印的 OSC 52 仍不转发、也不进缓冲区。Safari 不允许无手势写入，退回终端底部「复制到剪贴板」条在点击里写。
 - 复制粘贴快捷键（同一模块的 `attachCustomKeyEventHandler`）：Windows / Linux 上 xterm 把 Ctrl+V、Ctrl+C 当 ^V、^C 发给程序，浏览器粘贴/复制不发生，Win+V 剪贴板历史（系统代按 Ctrl+V）同样失效。现在 Ctrl+V 交还浏览器原生粘贴（文字括号粘贴、图片走上传），xterm 有选区（Shift+拖选）时 Ctrl+C 复制并清选区，否则仍是中断；按虚拟键码认，Mac（Cmd 复制粘贴）不拦。代价是程序收不到 ^V（Claude Code 的读图片快捷键在容器里本就读不到用户剪贴板；vim 列选择改用 Ctrl+Q）。回归 `scripts/test-term-clipboard.mjs`。
 - xterm 6 会丢掉 iOS 中文键盘直接上屏的标点（「，」等，上游 xtermjs/xterm.js#3070），也不认连按标点键时 iOS 不带按键事件的删除/替换（「，。？！」循环）。`term.ts` 的 `bridgeDroppedInput` 在 xterm 所有发送时机（keydown、keypress、229 差分定时器、输入事件）都过去后，若这次按键 xterm 一字未发且不在组字，才按 textarea 前后差异补发（先退格再插入，最多删 8 个字符）；升级 xterm 后若上游已修复（PR #5614），删掉它并保留 `test-browser.mjs` 的「恰好发送一次」断言。真机事件顺序用地址参数 `?imedebug` 打开 `term-input-debug.ts` 的诊断面板，上传到 `/shared/.file/`（只在开启期间记录，含期间输入的字符）。

@@ -38,6 +38,7 @@ import { assertActionIcons, fileActionSmoke } from './test-actions.mjs';
 import { terminalTouchSmoke } from './test-term-touch.mjs';
 import { terminalClipboardSmoke } from './test-term-clipboard.mjs';
 import { terminalTabsSmoke } from './test-term-tabs.mjs';
+import { termRecordSmoke } from './test-term-record.mjs';
 import { humanActivitySmoke, userActivitySmoke } from './test-user-activity.mjs';
 import { chatParallelSmoke } from './test-chat-parallel.mjs';
 import { motionSmoke } from './test-motion.mjs';
@@ -642,6 +643,11 @@ export async function smoke(page) {
    assert.deepEqual(errors,[]);
    console.log('Usage browser: ordinary and delegation rows, owner workspaces, decision attribution, category filtering, cost details, CSV and narrow layout passed. Synthetic API only.');
    return;
+  }
+  if (process.env.AGENTBOX_BROWSER_ONLY_TERM_RECORD === '1') {
+   sessions = [{...sessions[0], agent:'claude'}];
+   await termRecordSmoke(page, {session:'fixture-space'});
+   assert.deepEqual(errors,[]); return;
   }
   if (process.env.AGENTBOX_BROWSER_ONLY_CHAT_INPUT === '1') {
    await page.goto(base + '/#/sessions/fixture-space/chat');
@@ -1275,6 +1281,7 @@ export async function smoke(page) {
   await terminalTabsSmoke(page, {session:'fixture-space', agentName:'Codex CLI', agentShort:'Codex'});
   await remoteBrowserSmoke(page);
   sessions = [{...sessions[0], agent:"claude"}];
+  await termRecordSmoke(page, {session:'fixture-space'});
   await mcpSmoke(page);
   sessions = [];
   // The boot screen shows its mascot while main.js and its module graph are

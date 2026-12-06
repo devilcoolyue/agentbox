@@ -1,0 +1,158 @@
+/* term-record：终端页的「记录」视图（web/src/term-record.ts）。和终端一样始终深色：在自己的盒子里
+ * 把正文用到的颜色令牌换成深色，Markdown、代码块沿用对话页的样式。 */
+
+.term-view {
+  position: relative; flex: none; margin: 0 0 3px auto; padding: 0 11px; height: 25px;
+  border: 0; border-radius: calc(7px * var(--radius-scale));
+  background: color-mix(in srgb, var(--term-fg) 16%, transparent); color: var(--term-fg);
+  font: 600 13px var(--sans); white-space: nowrap; cursor: pointer; touch-action: manipulation;
+}
+.term-view::after { content: ""; position: absolute; inset: -6px -8px -4px -4px; } /* 手指够得着 */
+.term-view:focus-visible { outline: 2px solid var(--term-cursor); outline-offset: 1px; }
+.term-tab[data-mark="ask"] .term-tab-btn { color: #e8a33d; }
+.term-tab[data-mark="new"] .term-tab-btn > svg { color: #57c78a; }
+#tab-term.recording :is(.term-mount, .term-keys, .term-copy) { display: none; }
+
+.term-record {
+  --text: #cfd4de; --text-hi: #f3f5f9; --muted: #8f98aa; --line: #323a4a;
+  --panel: #1a1f29; --panel-2: #222835; --panel-solid: #1a1f29;
+  --amber: #e8a33d; --amber-dim: #7a5a2a; --green: #57c78a; --red: #e8796c;
+  --code-bg: #171c26; --code-head: #1a1f29; --code-line: #262c39; --line-soft: #262c39;
+  --info: #6ea8fe; --diff-add: #3fb950; --bg: var(--term-bg);
+  --syntax-keyword: #c5a0e5; --syntax-function: #7ebee6;
+  --tr-soft: #262c39; --tr-bg: var(--term-bg);
+  flex: 1; min-height: 0; display: flex; flex-direction: column;
+  background: var(--tr-bg); color: var(--text); color-scheme: dark;
+  font: 16px/1.65 var(--sans); -webkit-text-size-adjust: 100%;
+}
+:where(.term-record, .term-record *) { box-sizing: border-box; min-width: 0; }
+.term-record.hidden, .term-record .hidden { display: none !important; }
+.term-record button:where(:not(.tr-say *)) { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.term-record button:disabled { cursor: default; }
+.term-record :focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; border-radius: calc(8px * var(--radius-scale)); }
+.term-record :is(textarea, .tr-log):focus-visible { outline: 0; }
+.term-record summary { list-style: none; cursor: pointer; }
+.term-record summary::-webkit-details-marker { display: none; }
+.term-record summary > svg { flex: none; color: var(--muted); transition: rotate var(--dur) var(--ease-out); }
+.term-record details[open] > summary > svg { rotate: 90deg; }
+
+.tr-mark { flex: none; width: 8px; height: 8px; border-radius: 50%; display: none; }
+.tr-mark:is(.run, .ask, .done, .halt) { display: block; }
+.tr-mark.run { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; animation: rot .9s linear infinite; }
+.tr-mark.ask { background: var(--amber); }
+.tr-mark.done { background: var(--green); }
+.tr-mark.halt { background: var(--muted); }
+
+.tr-subtop { flex: none; display: flex; align-items: center; height: 44px; border-bottom: 1px solid var(--line); }
+.tr-subtop button { width: 44px; height: 44px; display: grid; place-items: center; }
+.tr-subtop b { flex: 1; padding-right: 14px; font-size: 15px; font-weight: 600; color: var(--text-hi); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 记录铺满整块，操作区浮在上面，它变高变矮时内容不跳；宽屏上文字收在中间一栏 */
+.tr-read { flex: 1; min-height: 0; position: relative; --tr-side: max(16px, calc((100% - 780px) / 2)); }
+.tr-log {
+  position: absolute; inset: 0; overflow-y: auto; outline: 0;
+  padding: 16px var(--tr-side) calc(var(--tr-dock, 100px) + 16px);
+  overflow-anchor: none; scrollbar-width: thin; scrollbar-color: #3a4354 transparent;
+}
+.tr-turn { margin-bottom: 30px; }
+.tr-me {
+  width: fit-content; max-width: 86%; margin: 0 0 12px auto; padding: 8px 13px;
+  border-radius: calc(16px * var(--radius-scale)) calc(16px * var(--radius-scale)) calc(4px * var(--radius-scale));
+  background: var(--panel-2); color: var(--text-hi); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.tr-note { margin: -7px 2px 12px; text-align: right; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.tr-cut { margin: 0 0 24px; text-align: center; font-size: 13px; color: var(--muted); }
+.tr-halted { margin-top: 4px; font-size: 14px; color: var(--muted); }
+.tr-older { display: block; min-height: 40px; margin: -8px auto 8px; padding: 0 14px !important; font-size: 14px !important; color: var(--muted) !important; }
+
+.tr-proc > summary { display: flex; align-items: center; gap: 4px; min-height: 40px; margin-right: 44px; font-size: 14px; color: var(--muted); }
+.tr-proc.live > summary { display: none; }
+.tr-proc:not(.live) .tr-body { padding-bottom: 10px; }
+.tr-say { animation: none; max-width: none; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; overflow-wrap: anywhere; }
+.tr-say .md-h { color: var(--text-hi); }
+.tr-say > :last-child { margin-bottom: 4px; }
+.tr-body .tr-say { font-size: 15px; }
+.tr-acts > summary { display: flex; align-items: center; gap: 5px; min-height: 38px; font-size: 14px; color: var(--muted); }
+.tr-acts > summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-acts > summary em { flex: none; font-style: normal; color: var(--red); }
+.tr-acts > summary em:empty { display: none; }
+.tr-acts[open] > summary span { white-space: normal; overflow-wrap: anywhere; }
+.tr-act { margin: 0 0 8px; border-radius: calc(10px * var(--radius-scale)); background: var(--code-bg); overflow: hidden; }
+.tr-act b { display: block; padding: 8px 12px; font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--text-hi); overflow-wrap: anywhere; }
+.tr-act.bad b { color: var(--red); }
+.tr-act pre { max-height: 320px; margin: 0; padding: 4px 12px 10px; overflow: auto; font: 12px/1.6 var(--mono); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tr-act pre + pre { border-top: 1px solid var(--tr-soft); padding-top: 8px; color: var(--muted); }
+
+.tr-end { position: relative; display: flex; flex-direction: column; }
+.tr-end > .tr-say:nth-child(2) > :first-child { margin-top: 0; }
+/* 复制：有「过程」那一行就放在它右边，没有就放在答案下面，不占正文的宽度 */
+.tr-copy { order: 1; display: grid; place-items: center; width: 42px; height: 40px; margin: -2px 0 0 -12px; color: var(--muted) !important; }
+.tr-proc:not([open]) + .tr-end > .tr-copy { position: absolute; right: -10px; top: -40px; margin: 0; }
+
+/* 子代理：一人一行，点进去看它自己的记录 */
+.tr-team { margin: 6px 0 12px; border: 1px solid var(--line); border-radius: calc(14px * var(--radius-scale)); overflow: hidden; }
+.tr-team h4 { margin: 0; padding: 9px 13px 3px; font-size: 13px; font-weight: 400; color: var(--muted); }
+.term-record .tr-kid { display: grid; grid-template-columns: 14px 1fr auto 15px; align-items: center; column-gap: 9px; width: 100%; min-height: 52px; padding: 6px 10px 6px 13px; line-height: 1.35; }
+.tr-kid + .tr-kid { box-shadow: inset 0 1px var(--tr-soft); }
+.tr-kid:active { background: var(--panel-2) !important; }
+.tr-kid > span { grid-column: 2; } .tr-kid > .tr-mark { grid-column: 1; justify-self: center; color: var(--muted); }
+.tr-kid :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-kid b { font-size: 15px; font-weight: 500; color: var(--text-hi); }
+.tr-kid :is(small, time) { font-size: 13px; color: var(--muted); }
+.tr-kid time { font-variant-numeric: tabular-nums; }
+.tr-kid > svg { color: var(--muted); }
+.tr-kid:disabled > svg { visibility: hidden; }
+
+.tr-none { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 0 36px 20%; text-align: center; color: var(--muted); font-size: 15px; }
+.tr-none b { font-size: 17px; font-weight: 600; color: var(--text-hi); }
+.term-record .tr-none button { margin-top: 14px; height: 44px; padding: 0 20px; border-radius: calc(12px * var(--radius-scale)); background: var(--panel-2); color: var(--text-hi); }
+
+/* 操作区 */
+.tr-foot { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px max(8px, calc((100% - 796px) / 2)) max(8px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, var(--tr-bg) 22px); pointer-events: none; }
+.tr-dock { --tr-btn: color-mix(in srgb, var(--text) 11%, transparent); pointer-events: auto; border: 1px solid var(--line); border-radius: calc(18px * var(--radius-scale)); background: var(--panel); overflow: hidden; }
+.tr-dock:focus-within { border-color: var(--muted); }
+.tr-now { display: flex; align-items: center; min-height: 36px; }
+.term-record .tr-info { flex: 1; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px 0 14px; font-size: 13px; color: var(--muted); }
+.tr-info .what { flex: 1; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-info .num { flex: none; white-space: pre; font-variant-numeric: tabular-nums; }
+.tr-info > svg { flex: none; }
+.tr-info[aria-expanded="true"] > svg { rotate: 180deg; }
+.tr-info:disabled > svg { display: none; }
+.term-record .tr-jump { flex: none; display: flex; align-items: center; gap: 4px; height: 34px; margin: 4px; padding: 0 13px 0 10px; border-radius: calc(14px * var(--radius-scale)); background: var(--text-hi); color: var(--tr-bg); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.tr-dock.mini .tr-info { min-height: 42px; font-size: 14px; }
+.tr-dock.mini :is(.tr-write, .tr-pick, .num, .tr-info > svg) { display: none; }
+.tr-panel { max-height: 38dvh; margin: 0; padding: 8px 14px; overflow-y: auto; list-style: none; border-block: 1px solid var(--tr-soft); font-size: 14px; }
+.tr-panel li { display: flex; align-items: center; gap: 10px; min-height: 30px; color: var(--muted); }
+.tr-panel li::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--muted); opacity: .6; }
+.tr-panel .ok::before { background: var(--green); box-shadow: none; opacity: 1; }
+.tr-panel .at { color: var(--text-hi); font-weight: 600; }
+.tr-panel .at::before { box-shadow: inset 0 0 0 2px var(--text-hi); opacity: 1; }
+.tr-write { display: flex; align-items: flex-end; gap: 6px; margin: 0; padding: 4px 4px 4px 14px; }
+.tr-now:not(.hidden) ~ .tr-write { padding-top: 0; }
+.term-record .tr-write textarea { flex: 1; height: 42px; min-height: 42px; max-height: 130px; margin: 0; padding: 9px 0; resize: none; border: 0; outline: 0; box-shadow: none; background: none; color: var(--text-hi); font: 16px/24px var(--sans); }
+.tr-write textarea::placeholder { color: var(--muted); opacity: 1; }
+.term-record .tr-go { flex: none; display: flex; align-items: center; justify-content: center; gap: 7px; min-width: 42px; height: 42px; border-radius: calc(14px * var(--radius-scale)); background: var(--amber); color: #17130a; font-size: 15px; font-weight: 600; white-space: nowrap; }
+.term-record .tr-go:disabled { background: none; color: var(--muted); }
+.tr-go :is(i, span) { display: none; }
+.term-record .tr-go.stop { background: var(--tr-btn); color: var(--text-hi); }
+.tr-go.stop > svg { display: none; }
+.tr-go.stop > i { display: block; width: 13px; height: 13px; border-radius: 3px; background: currentColor; }
+.term-record .tr-go.sure { padding: 0 16px; background: var(--red); color: var(--tr-bg); }
+.tr-go.sure > span { display: block; }
+.tr-pick { max-height: 60dvh; padding: 2px 8px 4px; overflow-y: auto; }
+.tr-pick h3 { margin: 0 6px 8px; font-size: 16px; line-height: 1.5; font-weight: 600; color: var(--text-hi); }
+.term-record .tr-pick .o { display: block; width: 100%; margin: 6px 0; padding: 9px 13px; border-radius: calc(12px * var(--radius-scale)); background: var(--tr-btn); line-height: 1.4; color: var(--text-hi); }
+.tr-pick .o small { display: block; font-size: 13px; color: var(--muted); }
+.term-record .tr-pick .o:active:enabled { background: var(--amber); color: #17130a; }
+.tr-pick .o:active:enabled small { color: inherit; }
+.tr-pick .o:disabled { opacity: .5; }
+.term-record .tr-pick .alt { display: block; margin: 0 auto; min-height: 40px; padding: 0 14px; font-size: 13px; color: var(--muted); }
+.tr-sib { display: flex; align-items: center; height: 48px; }
+.tr-sib .mid { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; white-space: pre; }
+.term-record .tr-sib button { width: 52px; height: 100%; display: grid; place-items: center; color: var(--text-hi); }
+.tr-sib button:disabled { opacity: .25; }
+@media (hover: hover) {
+  .term-record :is(.tr-pick .o:enabled, .tr-kid:enabled):hover { background: var(--panel-2); }
+  .term-record :is(summary, .tr-copy, .tr-older, .alt):hover { color: var(--text-hi) !important; }
+}
+@media (prefers-reduced-motion: reduce) { .tr-mark.run { animation-duration: 3s; } }
