@@ -113,6 +113,11 @@ GET    /api/sessions/{id}/delegations/{did}/log     跑腿完整过程；?after=
 GET    /api/delegation/stats                        管理员：按 账号 × 模型 × 任务类型 的委派次数、评价分布与平均花费
 WS     /api/sessions/{id}/chat      对话通道（JSON 事件）
 WS     /api/sessions/{id}/term      终端通道（二进制 PTY；?mode=shell|agent）
+WS     /api/sessions/{id}/term-record/stream        终端记录（只读 JSON：state / log / agents / tasks）；?terminal=main|<终端 id>
+                                    重连带 &conversation=&next= 从上次的字节位置接着读；?conversation=&agent= 看一个子代理
+GET    /api/sessions/{id}/term-record/{conversation}/older  更早一页记录；?before=<字节位置>[&agent=]，返回 events/from/next
+POST   /api/sessions/{id}/term-record/{terminal}/input      向该终端里的 Claude 输入 {action: send|stop|choose, conversation, text?, question?, option?}
+                                    终端里的对话已换、状态不允许或问题已过时返回 409
 ```
 
 ## 使用记录

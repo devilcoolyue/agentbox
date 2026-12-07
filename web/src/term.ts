@@ -20,6 +20,7 @@ import { svgIcon } from "./icons.js";
 import { agentKey, agentName } from "./brand.js";
 import { enter, leave } from "./motion.js";
 import { type UsageChange, usageLiveConnected, watchUsageLive } from "./usage-live.js";
+import { type RecordMark, disconnectRecord, forgetRecord, hideRecord, initRecord, reconnectRecord, showRecord } from "./term-record.js";
 import { chipRefresher, openKeepalive, termChipState } from "./features/workspaces/keepalive.js";
 
 const TerminalClass = window.Terminal && (window.Terminal.Terminal || window.Terminal);
@@ -92,6 +93,45 @@ let panesFor = ""; // 这些标签属于哪个空间；换空间时整体收尾
 let listGen = 0;   // 独立终端列表的请求代际，旧空间/旧请求的结果丢弃
 
 const termOf = () => active?.term ?? null;
+
+/* ---------------- 记录视图（term-record.ts） ----------------
+ * 同一个标签的两种看法：黑色终端，或 Claude 的记录。看记录时不连这个终端的 PTY——画面不往这边
+ * 传，也不会把另一台设备上正开着的同一个终端顶下线。选择按浏览器记住，默认仍是终端；Shell 标签
+ * 和 Codex 空间没有记录。 */
+const VIEW_KEY = "agentbox_term_view";
+let wantRecord = (() => { try { return localStorage.getItem(VIEW_KEY) === "record"; } catch { return false; } })();
+const canRecord = (p: TermPane | null) => !!p && p.kind !== "shell" && agentKey(S.current?.agent || "") === "claude";
+const inRecord = (p: TermPane | null = active) => wantRecord && canRecord(p);
+
+function setView(record: boolean) {
+  wantRecord = record;
+  try { localStorage.setItem(VIEW_KEY, record ? "record" : "terminal"); } catch { /* 只影响下次打开 */ }
+  if (active) activatePane(active);
+}
+function renderView() {
+  const on = inRecord();
+  $("tab-term").classList.toggle("recording", on);
+  const btn = $("term-view");
+  btn.classList.toggle("hidden", !canRecord(active));
+  setTextRender(btn, () => inRecord() ? i18nText("终端") : i18nText("记录"));
+  setAttrRender(btn, "aria-label", () => inRecord() ? i18nText("切换到终端") : i18nText("切换到记录"));
+}
+function setMarks(marks: Map<string, RecordMark>) {
+  for (const p of panes.values()) p.tab.dataset.mark = marks.get(p.key) ?? "";
+}
+initRecord($("term-record"), {
+  label: (key) => { const p = panes.get(key); return p ? paneLabel(p) : ""; },
+  conn: (state, attempt, refused) => {
+    if (!active || !inRecord()) return;
+    active.attempt = attempt;
+    active.refused = refused;
+    active.state = state;
+    renderConn();
+  },
+  marks: setMarks,
+  toTerminal: () => setView(false),
+});
+$("term-view").addEventListener("click", () => setView(!inRecord()));
 const AGENT_SHORT = { claude: "Claude", codex: "Codex" } as const;
 
 function paneLabel(p: TermPane): string {
@@ -134,6 +174,7 @@ function addPane(key: string, kind: TermPane["kind"], project: string): TermPane
 
 function removePane(p: TermPane) {
   dropPane(p);
+  forgetRecord(panesFor, p.key);
   p.term?.dispose();
   p.host.remove();
   p.tab.remove();
@@ -182,7 +223,7 @@ function renderConn() {
   let cls, text;
   switch (state) {
     case "connecting":   cls = "warn"; text = "连接中…"; break;
-    case "connected":    cls = "good"; text = "shell 已连接"; break;
+    case "connected":    cls = "good"; text = inRecord() ? "已连接" : "shell 已连接"; break;
     case "reconnecting": cls = "warn"; text = (active?.attempt ?? 0) > 1 ? "重连中…（第 {p0} 次）" : "重连中…"; break;
     default:             cls = "bad"; state = "closed"; text = "已断开，点右侧按钮重连"; break;
   }
@@ -230,6 +271,7 @@ function dropPane(p: TermPane) {
 
 // 仅断开连接（停止容器时）：作废重连、关连接，保留终端画面与回滚缓冲。
 export function termDisconnect() {
+  disconnectRecord();
   for (const p of panes.values()) {
     dropPane(p);
     setConnStatus(p, "closed");
@@ -256,6 +298,7 @@ export function termTeardown() {
 export function termReconnect() {
   if (!S.current) return;
   if (!active || panesFor !== S.current.id) { openTerm(); return; }
+  if (inRecord()) { reconnectRecord(); return; }
   dropPane(active);
   activatePane(active);
 }
@@ -500,6 +543,17 @@ function connectPane(p: TermPane, isReconnect: boolean) {
 function activatePane(p: TermPane) {
   active = p;
   renderTabs();
+  renderView();
+  if (inRecord(p)) {
+    for (const x of panes.values()) if (canRecord(x)) { dropPane(x); x.state = "closed"; x.refused = ""; }
+    S.term = S.fit = null;
+    showRecord(S.current!.id, p.key);
+    renderConn();
+    fitTermViewport();
+    return;
+  }
+  hideRecord();
+  if (!p.ws && !p.timer) p.state = "closed";
   renderConn();
   ensureTerm(p);
   S.term = p.term;
@@ -627,7 +681,7 @@ bindMenu($("term-new"), () => {
 
 // 侧栏收起也会改变终端宽度，但不会触发 window.resize。
 new ResizeObserver(([entry]) => {
-  if (active?.fit && S.tab === "term" && entry.contentRect.width && entry.contentRect.height) active.fit.fit();
+  if (active?.fit && !inRecord() && S.tab === "term" && entry.contentRect.width && entry.contentRect.height) active.fit.fit();
 }).observe($("term-mount"));
 
 /* ---------------- 手机辅助键 ---------------- */
@@ -714,7 +768,7 @@ termKeys.addEventListener("click", (event) => {
 const touchTerminal = matchMedia("(max-width: 760px), (pointer: coarse)");
 function fitTermViewport() {
   const viewport = window.visualViewport;
-  const on = !!termOf() && S.view === "work" && S.tab === "term" && touchTerminal.matches;
+  const on = (!!termOf() || inRecord()) && S.view === "work" && S.tab === "term" && touchTerminal.matches;
   const app = $("app");
   // 放大页面时保留浏览器的平移与缩放行为。
   app.classList.toggle("term-viewport", on && !!viewport && viewport.scale === 1);
