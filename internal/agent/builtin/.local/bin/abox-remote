@@ -176,7 +176,12 @@ esac
 # lines at 8191 characters). It reads "<length>\n<UTF-8 script>" from stdin and
 # runs the script; whatever follows on stdin is file data for the op.
 
-PS_BOOT = r'''$in=[Console]::OpenStandardInput()
+# sshd hands over an overlapped pipe as stdin. Windows PowerShell 5.1 reads it
+# synchronously and hangs at random, so open it as an async stream there; the
+# reflection lookup fails on pwsh 7, which keeps the plain console stream.
+PS_BOOT = r'''$ProgressPreference='SilentlyContinue'
+try{$m=[Console].Assembly.GetType('Microsoft.Win32.Win32Native').GetMethod('GetStdHandle',[Reflection.BindingFlags]'NonPublic,Static')
+$in=New-Object IO.FileStream((New-Object Microsoft.Win32.SafeHandles.SafeFileHandle($m.Invoke($null,@(-10)),$false)),[IO.FileAccess]::Read,4096,$true)}catch{$in=[Console]::OpenStandardInput()}
 $h=New-Object System.Collections.Generic.List[byte]
 while(($c=$in.ReadByte()) -ne 10){if($c -lt 0){exit 98};$h.Add([byte]$c)}
 $n=[int][Text.Encoding]::ASCII.GetString($h.ToArray());$b=New-Object byte[] $n;$o=0
@@ -266,6 +271,41 @@ public static class AboxSpawn {
   if ($r -eq -5) { [Console]::Error.WriteLine('abox-remote: warning: cannot break away from the SSH job; the job may stop if the connection drops'); $r = [AboxSpawn]::Start($line, $cwd, $false) }
   if ($r -lt 0) { Fail "CreateProcess failed: error $(-$r)" }
 }
+# taskkill answers "Access denied" to a standard account over SSH (a network logon
+# without WMI access), with or without /T. Walking a toolhelp snapshot needs no
+# rights beyond owning the processes.
+function Stop-Tree([int]$root) {
+  Add-Type -TypeDefinition @"
+using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class AboxTree {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct PE { public uint size, usage, pid; public IntPtr heap; public uint module, threads, ppid; public int pri; public uint flags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string exe; }
+  [DllImport("kernel32.dll")] static extern IntPtr CreateToolhelp32Snapshot(uint f, uint pid);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32FirstW(IntPtr h, ref PE e);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr h, ref PE e);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  public static List<int[]> Pairs() {
+    List<int[]> r = new List<int[]>(); PE e = new PE(); e.size = (uint)Marshal.SizeOf(typeof(PE));
+    IntPtr h = CreateToolhelp32Snapshot(2, 0);
+    for (bool ok = Process32FirstW(h, ref e); ok; ok = Process32NextW(h, ref e)) r.Add(new int[] { (int)e.pid, (int)e.ppid });
+    CloseHandle(h); return r;
+  }
+}
+"@
+  $pairs = [AboxTree]::Pairs()
+  $todo = New-Object System.Collections.Queue; $todo.Enqueue((Get-Process -Id $root -ErrorAction SilentlyContinue))
+  while ($todo.Count) {
+    $q = $todo.Dequeue(); if (-not $q) { continue }
+    $born = $q.StartTime; if (-not $born) { continue }
+    foreach ($x in $pairs) {
+      if ($x[1] -ne $q.Id -or $x[0] -eq $q.Id) { continue }
+      $c = Get-Process -Id $x[0] -ErrorAction SilentlyContinue
+      # An older "child" only carries a reused parent pid.
+      if ($c -and $c.StartTime -and $c.StartTime -ge $born) { $todo.Enqueue($c) }
+    }
+    try { $q.Kill() } catch { }
+  }
+}
 function Open-Part([string]$p, [long]$off) {
   $dir = Split-Path -Parent $p; if ($dir) { [void][IO.Directory]::CreateDirectory($dir) }
   $f = New-Object IO.FileStream ("$p.abox-part"), ([IO.FileMode]::OpenOrCreate), ([IO.FileAccess]::Write)
@@ -340,7 +380,7 @@ $p.WaitForExit(); $t1.Wait(); $t2.Wait(); $o.Close(); $e.Close()
     if ((Job-State $d) -eq 'running') {
       [IO.File]::WriteAllText((Join-Path $d 'canceled'), '')
       $p = [int](Read-Opt (Join-Path $d 'pid'))
-      if ($OnWindows) { & taskkill.exe /PID $p /T /F *> $null } else { & /bin/kill -TERM -- "-$p" 2>$null; if ($LASTEXITCODE) { & /bin/kill -TERM $p } }
+      if ($OnWindows) { Stop-Tree $p } else { & /bin/kill -TERM -- "-$p" 2>$null; if ($LASTEXITCODE) { & /bin/kill -TERM $p } }
       for ($i = 0; $i -lt 50 -and (Job-Alive $d); $i++) { Start-Sleep -Milliseconds 100 }
       if (-not $OnWindows -and (Job-Alive $d)) { & /bin/kill -KILL -- "-$p" 2>$null }
     }
@@ -577,7 +617,7 @@ def cmd_doctor(a):
     ok("tunnel and sshd: " + b.decode("ascii", "replace").strip())
     if not os.path.exists(key_path(h["name"])):
         bad(f"no key; run: abox-remote setup {h['name']}")
-    probe = subprocess.run(ssh_base(h) + ["echo abox-remote-ok"], capture_output=True, text=True)
+    probe = subprocess.run(ssh_base(h) + ["echo abox-remote-ok"], capture_output=True, text=True, errors="replace")
     if "abox-remote-ok" not in probe.stdout:
         err = probe.stderr.strip().splitlines()[-1:] or ["?"]
         bad("login failed: " + err[0] + "  (" + login_hint(err[0]) + ")")
@@ -585,7 +625,7 @@ def cmd_doctor(a):
     cfg = load_hosts()
     rec = cfg["hosts"][h["name"]]
     rec["tofu"] = False  # host key is pinned from now on
-    uname = subprocess.run(ssh_base(h) + ["uname -s"], capture_output=True, text=True)
+    uname = subprocess.run(ssh_base(h) + ["uname -s"], capture_output=True, text=True, errors="replace")
     # Git for Windows puts a uname on PATH; its login shell is still cmd or PowerShell.
     if uname.returncode == 0 and uname.stdout.strip() and not uname.stdout.strip().upper().startswith(("MINGW", "MSYS", "CYGWIN")):
         rec["os"], rec["ps"] = "posix", ""
