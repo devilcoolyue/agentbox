@@ -252,6 +252,97 @@ func TestKeepCacheReadsTheCacheWithoutSavingAndChargesIt(t *testing.T) {
 	f.output.Store(keepaliveWarm)
 }
 
+func TestKeepCacheQuotaPauseUsesConfirmedTranscriptBoundary(t *testing.T) {
+	const session = "11111111-1111-4111-8111-111111111111"
+	const first = "22222222-2222-4222-8222-222222222222"
+	const last = "33333333-3333-4333-8333-333333333333"
+	const later = "44444444-4444-4444-8444-444444444444"
+	f := newKeepaliveFixture(t)
+	if err := f.s.appendThreadEntry(f.sess, f.thread, logEntry{Kind: "chat_session", Text: session}); err != nil {
+		t.Fatal(err)
+	}
+	pl := f.plan()
+	pl.point.Conversation, pl.point.MessageID, pl.point.AssistantUUID = session, "msg_prior", last
+	dir := filepath.Join(f.s.homeDir(f.sess), ".claude", "projects", "-workspace")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, session+".jsonl")
+	assistant := func(id, uuid, sessionID, stop string, sidechain bool) string {
+		return fmt.Sprintf(`{"type":"assistant","uuid":%q,"sessionId":%q,"version":"2.1.280","entrypoint":"sdk-cli","isSidechain":%t,"message":{"id":%q,"model":"claude-opus-5","stop_reason":%q}}`+"\n",
+			uuid, sessionID, sidechain, id, stop)
+	}
+	confirmed := assistant("msg_prior", first, session, "tool_use", false) + assistant("msg_prior", last, session, "tool_use", false)
+	const pending = `{"type":"user","sessionId":"` + session + `","message":{"content":[{"type":"tool_result"}]}}
+{"type":"api-request","sessionId":"` + session + `","querySource":"sdk"}
+`
+	for _, tc := range []struct {
+		name, transcript string
+		wantRun          bool
+	}{
+		{"missing transcript", "", false},
+		{"missing confirmed block", assistant("msg_prior", first, session, "tool_use", false), false},
+		{"newer completed response", confirmed + pending + assistant("msg_next", later, session, "end_turn", false), false},
+		{"compacted", confirmed + `{"type":"system","subtype":"compact_boundary","sessionId":"` + session + `"}` + "\n", false},
+		{"malformed tail", confirmed + `{"type":`, false},
+		{"interrupted tail", confirmed + pending + assistant("msg_partial", later, session, "", false) +
+			assistant("msg_side", later, session, "end_turn", true) + assistant("msg_other", later, later, "end_turn", false), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.transcript != "" {
+				if err := os.WriteFile(path, []byte(tc.transcript), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := f.runs()
+			_, again, err := f.s.keepCache(f.sess.ID, pl)
+			if tc.wantRun {
+				if !again || err != nil || f.runs() != before+1 || !strings.Contains(f.execs[before], "--resume-session-at "+last) {
+					t.Fatalf("confirmed cutoff was not used: again=%v err=%v runs=%v", again, err, f.runs())
+				}
+			} else if again || err == nil || f.runs() != before {
+				t.Fatalf("sent an unverified keepalive: again=%v err=%v runs=%v", again, err, f.runs())
+			}
+			if tc.transcript != "" {
+				if raw, err := os.ReadFile(path); err != nil || string(raw) != tc.transcript {
+					t.Fatalf("keepalive changed the persisted transcript: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestKeepaliveQuotaPauseBoundarySurvivesRestart(t *testing.T) {
+	f := newKeepaliveFixture(t)
+	s, key := f.s, chatSlot(f.sess.ID)
+	path := filepath.Join(t.TempDir(), keepaliveFile)
+	s.restoreKeepalive(path)
+	pt := f.plan().keepalivePoint
+	pt.point.MessageID = "msg_prior"
+	pt.point.AssistantUUID = "33333333-3333-4333-8333-333333333333"
+	s.keepalive.note(key, pt)
+	s.planKeepalive(f.sess, key)
+	if err := s.keepalive.save(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved keepaliveRecords
+	if err := json.Unmarshal(raw, &saved); err != nil || len(saved.Points) != 1 {
+		t.Fatalf("saved points: %v %+v", err, saved.Points)
+	}
+	if source := saved.Points[0].Source; source == keepaliveChat || source == keepaliveTerminal {
+		t.Fatalf("old releases would restore a paused point without its boundary: %q", source)
+	}
+	s.keepalive.forget(key)
+	s.restoreKeepalive(path)
+	if restored := planned(s, key); restored == nil || restored.point != pt.point || restored.source != keepaliveChat {
+		t.Fatalf("restored point: %+v", restored)
+	}
+}
+
 // A terminal session is resumed where its CLI ran, and charged the same way.
 func TestKeepCacheTerminalSession(t *testing.T) {
 	f := newKeepaliveFixture(t)

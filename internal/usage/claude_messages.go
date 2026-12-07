@@ -93,6 +93,8 @@ type claudeMeter struct {
 	finalStart int64
 	compacted  bool
 	prompt     PromptCache
+	completed  ClaudeCacheRequest
+	assistant  struct{ conversation, id, uuid string }
 	// A web turn settles each message the moment its stream ends (see
 	// settleLive), priced from the turn's pinned table, so the usage log and
 	// the balance follow a long turn request by request. settled holds the
@@ -118,6 +120,15 @@ type PromptCache struct {
 	Prompt, Read int64
 	TTL          string
 	Compacted    bool `json:",omitempty"`
+}
+
+// ClaudeCacheRequest identifies a main-conversation response whose stream
+// finished with a provider stop reason, with that request's cache usage.
+type ClaudeCacheRequest struct {
+	Conversation  string
+	MessageID     string
+	AssistantUUID string
+	Prompt        PromptCache
 }
 
 // costState is the cumulative record the CLI appends to the transcript as a
@@ -170,6 +181,7 @@ func (c *claudeMeter) observe(base store.UsageEvent, line []byte) {
 		SessionID string        `json:"session_id"`
 		Parent    string        `json:"parent_tool_use_id"`
 		RequestID string        `json:"request_id"`
+		UUID      string        `json:"uuid"`
 		Message   claudeMessage `json:"message"`
 		Event     struct {
 			Type    string          `json:"type"`
@@ -193,11 +205,18 @@ func (c *claudeMeter) observe(base store.UsageEvent, line []byte) {
 			c.compacted = true
 			if e.Parent == "" {
 				c.prompt = PromptCache{TTL: c.prompt.TTL, Compacted: true}
+				c.completed = ClaudeCacheRequest{}
 			}
 		}
 	case "assistant":
 		e.Message.TS, e.Message.RequestID = now, e.RequestID
 		c.add(e.Message)
+		if e.Parent == "" {
+			c.assistant.conversation, c.assistant.id, c.assistant.uuid = c.sessionID, e.Message.ID, e.UUID
+			if c.completed.Conversation == c.sessionID && c.completed.MessageID == e.Message.ID {
+				c.completed.AssistantUUID = e.UUID
+			}
+		}
 	case "result":
 		var r claudeResult
 		if json.Unmarshal(line, &r) == nil {
@@ -237,6 +256,12 @@ func (c *claudeMeter) observe(base store.UsageEvent, line []byte) {
 			c.add(m)
 		case "message_stop":
 			if m, ok := c.streams[e.Parent]; ok {
+				if e.Parent == "" && m.ID != "" && m.StopReason != "" {
+					c.completed = ClaudeCacheRequest{Conversation: c.sessionID, MessageID: m.ID, Prompt: c.prompt}
+					if c.assistant.conversation == c.sessionID && c.assistant.id == m.ID {
+						c.completed.AssistantUUID = c.assistant.uuid
+					}
+				}
 				c.settleLive(m.ID)
 			}
 			delete(c.streams, e.Parent)

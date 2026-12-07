@@ -11,6 +11,7 @@ import (
 	"agentbox/internal/agent"
 	"agentbox/internal/config"
 	"agentbox/internal/store"
+	"agentbox/internal/usage"
 )
 
 // A Claude turn whose five-hour window reaches 95% in its second request: the
@@ -27,6 +28,53 @@ const claudeFiveHourOutput = `{"type":"system","subtype":"init","session_id":"pr
 {"type":"system","subtype":"status","status":"requesting","session_id":"provider-session"}
 {"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":3,"session_id":"provider-session","result":""}
 `
+
+func TestFiveHourPauseKeepsLatestCompletedPrompt(t *testing.T) {
+	const prior = `{"type":"stream_event","session_id":"provider-session","event":{"type":"message_start","message":{"id":"msg_prior","model":"claude-opus-5","usage":{"input_tokens":5,"output_tokens":1,"cache_read_input_tokens":145000,"cache_creation_input_tokens":2000,"cache_creation":{"ephemeral_1h_input_tokens":2000}}}}}
+{"type":"assistant","session_id":"provider-session","uuid":"22222222-2222-4222-8222-222222222222","message":{"id":"msg_prior","model":"claude-opus-5","usage":{"input_tokens":5,"output_tokens":1}}}
+{"type":"stream_event","session_id":"provider-session","event":{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":2}}}
+{"type":"stream_event","session_id":"provider-session","event":{"type":"message_stop"}}
+{"type":"assistant","session_id":"provider-session","uuid":"11111111-1111-4111-8111-111111111111","message":{"id":"msg_prior","model":"claude-opus-5","usage":{"input_tokens":5,"output_tokens":1}}}
+`
+	const next = `{"type":"stream_event","session_id":"provider-session","event":{"type":"message_start","message":{"id":"msg_next","model":"claude-opus-5","usage":{"input_tokens":6,"output_tokens":1,"cache_creation_input_tokens":20,"cache_creation":{"ephemeral_5m_input_tokens":20}}}}}
+`
+	const nextComplete = `{"type":"stream_event","session_id":"provider-session","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}}
+{"type":"stream_event","session_id":"provider-session","event":{"type":"message_stop"}}
+`
+	for _, tc := range []struct {
+		name, tail string
+		wantPlan   bool
+	}{{"interrupted request", next, true}, {"later completed response", next + nextComplete, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			const warning = `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":4102444800,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.95,"resetsAt":4102444800}}},"session_id":"provider-session"}` + "\n"
+			const requesting = `{"type":"system","subtype":"status","status":"requesting","session_id":"provider-session"}` + "\n"
+			const failed = `{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"provider-session"}` + "\n"
+			f := newAgentReceiptFixture(t, config.AgentClaude, prior+warning+requesting+tc.tail+failed, false)
+			if err := f.s.store.SetKeepalive(f.sess.ID, store.WorkspaceKeepalive{Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			f.unblock()
+			id := newOperationID()
+			receiptFrom(t, f.request("PUT", "requests/"+id, "alice", f.input))
+			if c := f.wait(t, id); c.State != store.ChatInterrupted || c.ErrorCode != "chat_quota_paused" {
+				t.Fatalf("paused turn: %s %s", c.State, c.ErrorCode)
+			}
+			key := chatSlot(f.sess.ID)
+			defer f.s.keepalive.forget(key)
+			plan := planned(f.s, key)
+			if !tc.wantPlan {
+				if plan != nil {
+					t.Fatalf("planned an older prefix: %+v", plan.point)
+				}
+				return
+			}
+			if plan == nil || plan.point.MessageID != "msg_prior" || plan.point.AssistantUUID != "11111111-1111-4111-8111-111111111111" ||
+				plan.point.Prompt != (usage.PromptCache{Prompt: 147005, Read: 145000, TTL: "1h"}) {
+				t.Fatalf("did not keep the completed prompt: %+v", plan)
+			}
+		})
+	}
+}
 
 func TestFiveHourPauseStopsTurnQueuesResumeAndHoldsUntilReset(t *testing.T) {
 	f := newAgentReceiptFixture(t, config.AgentClaude, claudeFiveHourOutput, false)

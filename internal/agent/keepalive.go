@@ -2,6 +2,8 @@ package agent
 
 import (
 	"errors"
+	"regexp"
+	"strings"
 
 	"agentbox/internal/config"
 )
@@ -49,4 +51,27 @@ func KeepaliveCommand(conversation, dir, model, effort, control string, taskTool
 		return nil, err
 	}
 	return append(cmd, "--max-turns", "1", "--no-session-persistence"), nil
+}
+
+var claudeTranscriptUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// KeepaliveCommandAt resumes a paused web chat through a confirmed assistant
+// entry. Check the actual CLI before using its private resume option.
+func KeepaliveCommandAt(conversation, uuid, version, model, effort, control string, taskTools bool) ([]string, error) {
+	if !claudeTranscriptUUID.MatchString(conversation) || !claudeTranscriptUUID.MatchString(uuid) {
+		return nil, errors.New("invalid Claude keepalive transcript UUID")
+	}
+	switch version {
+	case "2.1.280", "2.1.303", "2.1.322":
+	default:
+		return nil, errors.New("unsupported Claude version for keepalive at a transcript boundary")
+	}
+	cmd, err := KeepaliveCommand(conversation, "", model, effort, control, taskTools)
+	if err != nil {
+		return nil, err
+	}
+	const execCLI = `exec "$@"`
+	cmd[2] = strings.TrimSuffix(cmd[2], execCLI) +
+		`[ "$("$1" --version)" = ` + shellQuote(version+" (Claude Code)") + ` ] || exit 1; ` + execCLI
+	return append(cmd, "--resume-session-at", uuid), nil
 }
