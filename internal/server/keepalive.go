@@ -597,7 +597,15 @@ func (s *Server) keepCache(id string, plan keepalivePlan) (usage.PromptCache, bo
 		}()
 	}
 	p := plan.point
-	cmd, err := agent.KeepaliveCommand(p.Conversation, plan.cwd, p.Model, p.Effort, p.Control, p.TaskTools)
+	var cmd []string
+	if p.MessageID != "" || p.AssistantUUID != "" {
+		if plan.source != keepaliveChat {
+			return keepaliveStopped("a transcript boundary requires a web chat")
+		}
+		cmd, err = s.pausedKeepaliveCommand(sess, p)
+	} else {
+		cmd, err = agent.KeepaliveCommand(p.Conversation, plan.cwd, p.Model, p.Effort, p.Control, p.TaskTools)
+	}
 	if err != nil {
 		return usage.PromptCache{}, false, err
 	}

@@ -203,6 +203,15 @@ func (t *Tally) PromptCache() PromptCache {
 	return t.claude.prompt
 }
 
+// CompletedClaudeRequest reports the latest completed main response. A
+// request that only started can supply usage for billing without replacing it.
+func (t *Tally) CompletedClaudeRequest() ClaudeCacheRequest {
+	if t.claude == nil {
+		return ClaudeCacheRequest{}
+	}
+	return t.claude.completed
+}
+
 // Settled counts the rows this turn has already booked as its requests ended;
 // it grows mid-turn, so a change means the turn's recorded cost moved.
 func (t *Tally) Settled() int {

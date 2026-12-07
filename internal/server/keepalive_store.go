@@ -23,6 +23,10 @@ import (
 // off the caller's path (keepaliveSaver), and once more as the server closes.
 const keepaliveFile = "keepalive-points.json"
 
+// Older servers skip unknown sources. Persist quota-paused points separately
+// so a rollback cannot resume one without its transcript boundary.
+const keepaliveSavedQuotaPause = "quota_paused_chat"
+
 type keepaliveRecord struct {
 	Workspace string            `json:"workspace"`
 	Slot      string            `json:"slot"`
@@ -63,6 +67,9 @@ func (k *keepaliveState) recordsLocked() []keepaliveRecord {
 		}
 		r := keepaliveRecord{Workspace: key.workspace, Slot: key.slot, Source: p.source, Thread: p.thread, Cwd: p.cwd,
 			Account: p.account, Point: p.point, At: p.at, Warm: p.warm}
+		if p.point.MessageID != "" || p.point.AssistantUUID != "" {
+			r.Source = keepaliveSavedQuotaPause
+		}
 		if plan != nil && plan.at.Equal(p.at) {
 			r.Runs, r.Last = plan.runs, plan.last
 		}
@@ -134,7 +141,20 @@ func (s *Server) restoreKeepalive(path string) {
 	restored := 0
 	for _, r := range saved.Points {
 		sess, ok := s.store.Get(r.Workspace)
-		if !ok || r.Source != keepaliveChat && r.Source != keepaliveTerminal {
+		if !ok {
+			continue
+		}
+		switch r.Source {
+		case keepaliveSavedQuotaPause:
+			if r.Slot != keepaliveChat || r.Point.MessageID == "" || r.Point.AssistantUUID == "" {
+				continue
+			}
+			r.Source = keepaliveChat
+		case keepaliveChat, keepaliveTerminal:
+			if r.Point.MessageID != "" || r.Point.AssistantUUID != "" {
+				continue
+			}
+		default:
 			continue
 		}
 		key := keepaliveKey{r.Workspace, r.Slot}
