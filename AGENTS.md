@@ -749,6 +749,14 @@ data/
 - 上传支持普通文件与 `.zip/.tar.gz/.tgz/.tar`；一律在容器挂载外的 staging 完整验证，
   `archivex.ExtractRoot` 限制解压量并拒绝路径逃逸，再用目录句柄合并；属主通过
   `ChownRoot` 调整为 1000:1000。合并不是跨目录事务，遇到冲突/磁盘错误可能部分完成。
+- 新建文件走 `POST files/create`（`safefs.Root.CreateFile`，O_EXCL），同名返回 409；不要用编辑器的 PUT 新建，它会覆盖。
+- 复制走 `POST files/copy`（`files_copy.go`）：先核对剩余空间，在容器挂载外的 staging 完整复制，再不覆盖地重命名到位，
+  同名加「 (2)」；目录内的符号链接原样重建、不跟随，管道/套接字跳过并计数，请求取消就中止并清理。`archive?path=` 只打包一个文件夹。
+- 列表排序在 `file-sort.ts`（图片翻看共用），选中在 `file-selection.ts`；剪贴板、拖动、快捷键在 `files.ts`。快捷键一律先过
+  `filesFocused`（文件页可见、没有弹窗、不在输入框里）。复制时同时把路径写进系统剪贴板，粘贴事件带文件就上传，否则粘贴本页复制的项。
+- 右键菜单是 `menu.ts` 的 `openContextMenu`，项目在 `files.ts` 的 `entryMenu` / `newItems`。图片翻看在 `preview.ts` 的
+  `gallery`：同目录、按列表顺序，只留当前和左右各一张，`seq` 防止慢图盖住新图；左右按钮到头用 `aria-disabled`
+  而不是 `disabled`，否则刚点过的按钮丢焦点后方向键失灵。回归 `scripts/test-file-manager.mjs`（`browser.file-manager`）。
 - 文件路径必须经 `safefs` 目录句柄访问；禁止恢复「Lstat 校验后返回绝对路径再调用
   os.Open/WriteFile」的写法。读取只接受普通文件，保存通过随机临时文件原子替换，
   保留权限位、避免覆盖原硬链接 inode。边界与已迁移入口见

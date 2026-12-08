@@ -303,6 +303,25 @@ func (r *Root) Mkdir(name string, mode os.FileMode) error {
 	return p.root.Mkdir(leaf, mode)
 }
 
+// CreateFile makes an empty regular file. Like Mkdir it never replaces or
+// follows an existing entry: any taken name, symlinks included, is an error.
+func (r *Root) CreateFile(name string, mode os.FileMode) error {
+	p, leaf, err := r.parent(name)
+	if err != nil {
+		return err
+	}
+	defer p.Close()
+	f, err := p.root.OpenFile(leaf, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode.Perm())
+	if err != nil {
+		return err
+	}
+	if err := f.Chmod(mode.Perm()); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
 func (r *Root) MkdirAll(name string, mode os.FileMode) error {
 	name, err := clean(name, true)
 	if err != nil {
@@ -357,6 +376,8 @@ type WriteOptions struct {
 	// Zero means the caller already bounded its reader.
 	MaxBytes int64
 	Limit    bool // enforce MaxBytes even when the remaining budget is zero
+	// NoSync skips the per-file fsync, for bulk copies whose source still exists.
+	NoSync bool
 }
 
 // WriteAtomic never truncates an existing inode (which may be hard-linked).
@@ -406,8 +427,10 @@ func (r *Root) WriteAtomic(name string, src io.Reader, opts WriteOptions) (os.Fi
 			return nil, err
 		}
 	}
-	if err := f.Sync(); err != nil {
-		return nil, err
+	if !opts.NoSync {
+		if err := f.Sync(); err != nil {
+			return nil, err
+		}
 	}
 	info, err := f.Stat()
 	if err != nil {
