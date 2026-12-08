@@ -140,6 +140,8 @@ export const ICON_SLOTS = {
   "edit": { group: "action", label: "编辑", icon: "tabler:edit" },
   "rename": { group: "action", label: "重命名 / 修改", icon: "tabler:pencil" },
   "copy": { group: "action", label: "复制", icon: "tabler:copy" },
+  "cut": { group: "action", label: "剪切", icon: "tabler:cut" },
+  "sort": { group: "action", label: "排序", icon: "tabler:sort-ascending" },
   "paste": { group: "action", label: "粘贴", icon: "tabler:clipboard" },
   "refresh": { group: "action", label: "刷新 / 重试", icon: "tabler:refresh" },
   "undo": { group: "action", label: "撤销 / 恢复", icon: "tabler:arrow-back-up" },
@@ -166,6 +168,7 @@ export const ICON_SLOTS = {
   "unlock": { group: "action", label: "解锁", icon: "tabler:lock-open" },
   "key": { group: "action", label: "密钥 / 凭证", icon: "tabler:key" },
   "folder-plus": { group: "action", label: "新建文件夹", icon: "tabler:folder-plus" },
+  "file-plus": { group: "action", label: "新建文件", icon: "tabler:file-plus" },
   "package-plus": { group: "action", label: "安装", icon: "tabler:package-import" },
   "archive": { group: "action", label: "归档", icon: "tabler:archive" },
 
