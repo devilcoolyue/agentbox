@@ -1,5 +1,11 @@
 # 变更记录
 
+## 未发布
+
+### Bug 修复
+
+- `abox-remote` 连接 Windows：自带的 PowerShell 5.1 不再随机卡住（表现为 `doctor` 登录成功后报 `cannot reach the machine`，`exec`、传文件同样受影响）；中文等非 UTF-8 系统上 `doctor` 不再以 `UnicodeDecodeError` 退出；用推荐的普通账号接入时 `cancel` 能真正结束任务及其子进程，不再因 `taskkill` 被拒绝访问而让任务继续运行。更新服务端后，已有空间重新启动即可拿到新版工具，本机不用改动。
+
 ## v0.1.20 — 2026-11-12
 
 ### 新增功能

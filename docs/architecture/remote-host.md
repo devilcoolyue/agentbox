@@ -1,6 +1,6 @@
 # 本机算力扩展（abox-remote）一期设计
 
-状态：一期已实现（2026-11-01）。Windows 专属部分（脱离作业对象、taskkill）还需要真机验收，见「验收」。
+状态：一期已实现（2026-11-01）。Windows 已在真机上用自带的 PowerShell 5.1 验收（2026-12-07），pwsh 7 还没有，见「验收」。
 
 ## 背景
 
@@ -102,7 +102,7 @@ ControlMaster socket 放在容器自己的 `/tmp/abox-remote-%C`，不放 `/shar
 本机不装任何东西，每次调用都把运行时脚本发过去：
 
 - **POSIX**：脚本作为 `sh -c` 的参数，stdin 留给文件数据。远端登录 shell 要能接受 POSIX 引号（sh/bash/zsh/dash；fish 不行）。
-- **Windows**：cmd.exe 的命令行上限是 8191 字符，所以命令行只放一段固定的引导脚本（`-EncodedCommand`），它从 stdin 读 `<长度>\n<UTF-8 脚本>` 再执行，后面的 stdin 是文件数据。支持 pwsh 7 和 Windows PowerShell 5.1，`doctor` 探测后记进 `hosts.json`。
+- **Windows**：cmd.exe 的命令行上限是 8191 字符，所以命令行只放一段固定的引导脚本（`-EncodedCommand`），它从 stdin 读 `<长度>\n<UTF-8 脚本>` 再执行，后面的 stdin 是文件数据。支持 pwsh 7 和 Windows PowerShell 5.1，`doctor` 探测后记进 `hosts.json`。sshd 给的 stdin 是异步（overlapped）管道，5.1 用 `[Console]::OpenStandardInput()` 同步读会随机卡死，所以引导脚本在 5.1 上改用异步 `FileStream` 打开它；pwsh 7 仍用控制台流。
 
 任务目录 `<root>/.abox-remote/jobs/<编号>/` 里每项状态一个小文件，结果先写临时文件再改名：
 
@@ -112,7 +112,7 @@ name  cmd.sh | cmd.ps1  run.sh | runner.ps1  started  pid  pstart  ended  exit  
 
 - **脱离 SSH 会话**：POSIX 用 `nohup setsid`，没有 setsid 的 macOS 用 perl 的 `POSIX::setsid`。Windows 用 `CreateProcess` 加 `CREATE_BREAKAWAY_FROM_JOB`；作业不允许脱离时退回普通启动并给出警告。
 - **状态**：有 `exit` 就是 succeeded / failed（有 `canceled` 标记则为 canceled）；pid 存活且启动时间对得上（排除 pid 复用，Linux 上的 .NET 时间允许 1 秒误差）就是 running；否则是 lost。
-- **取消**：POSIX 杀整个进程组；Windows 用 `taskkill /T /F` 结束进程树。
+- **取消**：POSIX 杀整个进程组；Windows 按进程快照（toolhelp）找出子进程逐个结束。不用 `taskkill`：普通账号经 SSH 登录是网络登录，没有 WMI 权限，`taskkill` 加不加 `/T` 都返回 Access denied。
 - **Windows 的执行语义**：任务脚本开着 `$ErrorActionPreference = 'Stop'`（pwsh 7.3+ 还有 `$PSNativeCommandUseErrorActionPreference`），遇错即停，`err.log` 最后一行写 `error: … (at: <那一行>)`，退出码沿用原生命令的退出码。exec 不中断，错误记录以纯文本写到 stderr。输出统一用 `Out-String -Width 4096` 渲染：没有控制台时 pwsh 的宽度为 0，表格会渲染成空行。错误的 ANSI 颜色也已关掉。
 - **审计**：exec、start、cancel 都会把时间、操作和命令追加到远端 `<root>/.abox-remote/audit.log`。
 
@@ -168,7 +168,7 @@ Skill 要点：何时用、先 `doctor`（失败原样转告用户，不绕过�
 已完成（2026-11-01）：
 
 - Go 单元测试：`internal/tunnel` 的 self 白名单匹配与回环改写（含经 yamux 流真实拨到本机监听），网段规则覆盖不到 self，不带端口的 self 规则被拒；`internal/netaccess` 的规则校验与虚拟地址；`internal/linkapp` 握手带 `X-Abox-Link-Features`；`internal/agent` 的内置层落盘（权限、mtime、可被服务器模板覆盖）与内容摘要；`internal/workspace` 的内置层随隧道开关生效。
-- `policy.abox-remote`：把 SSH 换成本地 `sh -c`，真实执行 sh 运行时；有 pwsh 时也执行 PowerShell 运行时。覆盖 exec、任务成功/失败/取消/丢失、list、目录与大文件双向传输（含续传）、越界路径、审计日志、不安全的归档条目。
+- `policy.abox-remote`：把 SSH 换成本地 `sh -c`，真实执行 sh 运行时；有 pwsh 时也执行 PowerShell 运行时。覆盖 exec、任务成功/失败/取消/丢失、list、目录与大文件双向传输（含续传）、越界路径、审计日志、不安全的归档条目，以及 `doctor` 遇到 GBK 输出。
 - 手工：用户态 sshd（127.0.0.1:2222）上跑通 setup → doctor → exec/run/wait/cancel/push/pull；在任务运行中停掉 sshd 再拉起，任务照常完成，`wait` 自动重连。pwsh 7.4（Linux）上跑通 Windows 运行时除脱离作业对象和 taskkill 以外的部分；`AboxSpawn` 的 C# 能编译。
 - abox-link 面板：`browser.link-i18n` 通过。
 
@@ -176,9 +176,11 @@ Skill 要点：何时用、先 `doctor`（失败原样转告用户，不绕过�
 
 实机踩到的坑已写进 `setup` 指引：macOS 要开「远程登录」而不是「远程管理」，账号要加进允许名单；否则密钥通过后 sshd 直接断开，表现为 `Connection closed`，不是 `Permission denied`，`doctor` 据此给不同提示。
 
+已完成（2026-12-07，中文版 Windows 11 26300，OpenSSH 9.5，PowerShell 5.1，DefaultShell 为 cmd，单独建的普通账号，经真实隧道）：`doctor` 连续 20 次通过；exec 的中文输出与退出码；关闭 SSH 主连接后任务继续；失败退出码；cancel 连同孙进程一起结束；中文和空格文件名的目录经 `tar.exe` 往返一致；单文件续传与校验（临时调低大文件阈值，用 400 KB 文件）。
+
 待做：
 
-- Windows 真机：在 OpenSSH 会话里起任务后断开，确认任务继续；`taskkill` 取消；PowerShell 5.1；中文文件名经 `tar.exe` 往返；DefaultShell 分别为 cmd 和 PowerShell 两种情况。
+- Windows 真机：pwsh 7；DefaultShell 为 PowerShell；大于 32 MB 的文件。
 - 经真实隧道的断线：任务运行中停掉隧道再恢复，确认任务继续、`wait` 自动重连。
 - 种子用户：请 hyxsbcjg 在一个新项目上试用，对比他现在那套的体验和稳定性。
 

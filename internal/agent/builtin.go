@@ -26,9 +26,9 @@ var builtinTemplate embed.FS
 // builtinTemplateDigest, which TestBuiltinTemplateDigest checks) is what pushes
 // changed files out to existing sessions; a file the user edited in a session
 // after that moment is kept.
-var BuiltinTemplateTime = time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
+var BuiltinTemplateTime = time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
 
-const builtinTemplateDigest = "f086ac288f9c749b204378e22e0d2d814917a6650e7a687c6c13d3fe939f544f"
+const builtinTemplateDigest = "5660c0c61ac3dc43ca873000d6e4fda0aec058126f576349391cca3ae9b5b1b7"
 
 // BuiltinTemplateDigest hashes the embedded tree (paths and contents).
 func BuiltinTemplateDigest() string {

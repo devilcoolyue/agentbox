@@ -4,7 +4,8 @@
 SSH is replaced by a local `sh -c`, so the real sh and PowerShell runtimes run
 against a temporary root without sshd or a tunnel. The PowerShell runtime runs
 when pwsh is on PATH (or AGENTBOX_PWSH points at it); the Windows-only parts
-(CreateProcess breakaway, taskkill) still need a real Windows machine.
+(CreateProcess breakaway, stopping a process tree, the async stdin of Windows
+PowerShell 5.1) still need a real Windows machine.
 """
 import contextlib
 import importlib.machinery
@@ -150,6 +151,26 @@ def setup_guidance(mod):
     expect("public key" in denied, denied)
 
 
+def doctor_non_utf8(mod, base):
+    # A Chinese Windows answers `uname -s` in GBK; doctor must move on to the PowerShell
+    # check instead of dying on the undecodable bytes.
+    key = mod.key_path("gbk")
+    os.makedirs(os.path.dirname(key), exist_ok=True)
+    open(key, "w").close()
+    fake = os.path.join(base, "fake-ssh")
+    with open(fake, "wb") as f:
+        f.write(b"#!/bin/sh\ncase $1 in\n  echo*) echo abox-remote-ok ;;\n  *) printf '%s\\n' '"
+                + "'uname' 不是内部或外部命令".replace("'", "").encode("gbk") + b"' >&2; exit 1 ;;\nesac\n")
+    os.chmod(fake, 0o755)
+    saved = mod.ssh_base, mod.banner
+    mod.ssh_base, mod.banner = (lambda h: [fake]), (lambda host, port: b"SSH-2.0-OpenSSH_for_Windows_9.5\r\n")
+    try:
+        code, out = run(mod, "-H", "gbk", "doctor")
+    finally:
+        mod.ssh_base, mod.banner = saved
+    expect(code == 1 and "ok   login" in out and "neither POSIX nor has PowerShell" in out, f"doctor on GBK output: {code} {out!r}")
+
+
 def main():
     base = tempfile.mkdtemp(prefix="abox-remote-test-")
     try:
@@ -160,6 +181,8 @@ def main():
         if pwsh:
             hosts["hosts"]["pwsh"] = {"host": "local", "port": 22, "user": "u", "root": os.path.join(base, "root-ps"), "os": "windows", "ps": pwsh}
         os.makedirs(os.path.join(base, "state"))
+        mod.save_hosts({"default": "gbk", "hosts": {"gbk": {"host": "local", "port": 22, "user": "u", "root": "agentbox", "os": "", "ps": ""}}})
+        doctor_non_utf8(mod, base)
         mod.save_hosts(hosts)
         unsafe_archive(mod, base)
         setup_guidance(mod)
