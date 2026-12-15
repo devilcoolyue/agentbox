@@ -3047,7 +3047,6 @@ export default {
   "{n} 次失败": "{n} failed",
   "过程 {n} 步，用时 {time}": "{n} steps, {time}",
   "过程 {n} 步": "{n} steps",
-  "复制失败": "Couldn't copy",
   "停下了": "Stopped",
   "正在开始": "Starting",
   "{n} 个子代理都做完了": "All {n} subagents finished",
