@@ -1,9 +1,6 @@
 package agent
 
 import (
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -62,40 +59,27 @@ func TestKeepaliveCommand(t *testing.T) {
 	}
 }
 
-func TestKeepaliveCommandAtChecksRunningClaudeVersion(t *testing.T) {
+func TestKeepaliveCommandAt(t *testing.T) {
 	const session = "11111111-1111-4111-8111-111111111111"
 	const anchor = "22222222-2222-4222-8222-222222222222"
-	args, err := KeepaliveCommandAt(session, anchor, "2.1.280", "claude-opus-5", "", "", false)
-	if err != nil {
-		t.Fatal(err)
+	for _, version := range []string{"2.1.280", "2.1.346", "2.2.0", "3.0.0"} {
+		args, err := KeepaliveCommandAt(session, anchor, version, "claude-opus-5", "", "", false)
+		if err != nil {
+			t.Fatalf("%s: %v", version, err)
+		}
+		plain, _ := KeepaliveCommand(session, "", "claude-opus-5", "", "", false)
+		if got := strings.Join(args, "\x00"); got != strings.Join(append(plain, "--resume-session-at", anchor), "\x00") {
+			t.Fatalf("%s: %q", version, args)
+		}
 	}
-	if _, err := KeepaliveCommandAt(session, anchor, "2.1.279", "claude-opus-5", "", "", false); err == nil {
-		t.Fatal("unverified transcript version accepted")
+	for _, version := range []string{"2.1.279", "2.0.999", "1.9.400", "", "2.1", "2.1.280-beta", "v2.1.280"} {
+		if _, err := KeepaliveCommandAt(session, anchor, version, "claude-opus-5", "", "", false); err == nil {
+			t.Fatalf("resumed at an entry with Claude Code %q", version)
+		}
 	}
-	cli := filepath.Join(t.TempDir(), "claude")
-	if err := os.WriteFile(cli, []byte(`#!/bin/sh
-if [ "$1" = '--version' ]; then
-    printf '%s (Claude Code)\n' "$FAKE_CLAUDE_VERSION"
-    exit 0
-fi
-printf '%s\n' "$@"
-`), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	args[4] = cli
-	// Use a per-test PID file while exercising the real shell wrapper.
-	args[2] = strings.Replace(args[2], KeepalivePidFile, filepath.Join(t.TempDir(), "pid"), 1)
-	for _, version := range []string{"2.1.280", "2.1.279"} {
-		cmd := exec.Command(args[0], args[1:]...)
-		cmd.Env = append(os.Environ(), "FAKE_CLAUDE_VERSION="+version)
-		out, err := cmd.Output()
-		if version == "2.1.280" {
-			if err != nil || !strings.Contains(string(out), "--resume-session-at\n"+anchor) ||
-				!strings.Contains(string(out), "--no-session-persistence\n") {
-				t.Fatalf("anchored CLI command: %v %q", err, out)
-			}
-		} else if err == nil || len(out) != 0 {
-			t.Fatalf("unsupported CLI started a request: %v %q", err, out)
+	for _, ids := range [][2]string{{"../x", anchor}, {session, "not-a-uuid"}, {session, ""}} {
+		if _, err := KeepaliveCommandAt(ids[0], ids[1], "2.1.346", "claude-opus-5", "", "", false); err == nil {
+			t.Fatalf("accepted %q", ids)
 		}
 	}
 }

@@ -598,16 +598,16 @@ func (s *Server) keepCache(id string, plan keepalivePlan) (usage.PromptCache, bo
 	}
 	p := plan.point
 	var cmd []string
-	if p.MessageID != "" || p.AssistantUUID != "" {
-		if plan.source != keepaliveChat {
-			return keepaliveStopped("a transcript boundary requires a web chat")
+	if p.AssistantUUID != "" && plan.source == keepaliveChat {
+		var why string
+		if cmd, why = s.pausedKeepaliveCommand(sess, p); why != "" {
+			log.Printf("cache keepalive %s: resuming the whole conversation: %s", chatSlot(id), why)
 		}
-		cmd, err = s.pausedKeepaliveCommand(sess, p)
-	} else {
-		cmd, err = agent.KeepaliveCommand(p.Conversation, plan.cwd, p.Model, p.Effort, p.Control, p.TaskTools)
 	}
-	if err != nil {
-		return usage.PromptCache{}, false, err
+	if cmd == nil {
+		if cmd, err = agent.KeepaliveCommand(p.Conversation, plan.cwd, p.Model, p.Effort, p.Control, p.TaskTools); err != nil {
+			return usage.PromptCache{}, false, err
+		}
 	}
 	base := store.UsageEvent{User: sess.User, SessionID: sess.ID, ThreadID: plan.thread, TurnID: store.NewID(),
 		Agent: sess.Agent, AccountID: sess.AccountID, Model: p.Model, Kind: store.UsageKindKeepalive}

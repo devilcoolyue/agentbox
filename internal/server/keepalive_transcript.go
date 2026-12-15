@@ -13,27 +13,34 @@ import (
 	"agentbox/internal/store"
 )
 
-// pausedKeepaliveCommand resolves a provider response to the last assistant
-// entry for it. Claude can write several entries for a single response.
-func (s *Server) pausedKeepaliveCommand(sess store.Session, p chat.CachePoint) ([]string, error) {
-	if p.Conversation == "" || filepath.Base(p.Conversation) != p.Conversation {
-		return nil, errKeepaliveStopped
+// pausedKeepaliveCommand resumes a quota-paused chat only through the last
+// completed response, when the transcript still ends its completed responses
+// there. Otherwise it says why, and the caller resumes the whole conversation
+// as for any other point: that may write the tail into the cache again, but it
+// still reads the prefix, which is better than letting it expire.
+func (s *Server) pausedKeepaliveCommand(sess store.Session, p chat.CachePoint) ([]string, string) {
+	if !providerSessionRe.MatchString(p.Conversation) {
+		return nil, "not a Claude conversation id"
 	}
 	root, err := s.openDataDir(filepath.Join(s.homeDir(sess), ".claude", "projects", "-workspace"))
 	if err != nil {
-		return nil, err
+		return nil, err.Error()
 	}
 	defer root.Close()
 	f, err := root.OpenFile(p.Conversation + ".jsonl")
 	if err != nil {
-		return nil, err
+		return nil, err.Error()
 	}
 	defer f.Close()
 	uuid, version := pausedKeepaliveBoundary(f, p.Conversation, p.MessageID)
 	if uuid == "" || uuid != p.AssistantUUID {
-		return nil, errKeepaliveStopped
+		return nil, "the transcript no longer ends its completed responses at " + p.MessageID
 	}
-	return agent.KeepaliveCommandAt(p.Conversation, uuid, version, p.Model, p.Effort, p.Control, p.TaskTools)
+	cmd, err := agent.KeepaliveCommandAt(p.Conversation, uuid, version, p.Model, p.Effort, p.Control, p.TaskTools)
+	if err != nil {
+		return nil, err.Error()
+	}
+	return cmd, ""
 }
 
 // pausedKeepaliveBoundary rejects a newer completed response or compaction.

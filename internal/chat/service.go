@@ -134,9 +134,10 @@ type CachePoint struct {
 	Model, Effort, Control string
 	TaskTools              bool
 	Prompt                 usage.PromptCache
-	// After a quota pause, resume only through this confirmed provider response.
-	MessageID     string `json:"message_id,omitempty"`
-	AssistantUUID string `json:"assistant_uuid,omitempty"`
+	// Set after a quota pause: the last completed response, which a keepalive
+	// resumes up to when the transcript still agrees.
+	MessageID     string `json:",omitempty"`
+	AssistantUUID string `json:",omitempty"`
 }
 type Observation interface {
 	Input() store.ChatRequest
@@ -250,7 +251,6 @@ func (s Service) Run(parent context.Context, in Input, receipt Observation) {
 	// of the window is left to the cache keepalive.
 	var paused atomic.Bool
 	pauseDue := false
-	var quotaCache usage.ClaudeCacheRequest
 	defer func() { clock.stop(); cancelTurn(context.Canceled) }()
 	outcome := TurnOutcome{SessionID: in.SessionID, Status: OutcomeFailed}
 	var began time.Time // set once the turn is admitted; see below
@@ -419,13 +419,15 @@ func (s Service) Run(parent context.Context, in Input, receipt Observation) {
 	defer func() {
 		if cache != nil {
 			cache.Prompt = tally.PromptCache()
-			if outcome.Code != ChatQuotaPaused {
-				outcome.Cache = cache
-			} else if quotaCache.Conversation == cache.Conversation && quotaCache.AssistantUUID != "" &&
-				quotaCache.Prompt.Prompt > 0 && quotaCache == tally.CompletedClaudeRequest() {
-				cache.Prompt, cache.MessageID, cache.AssistantUUID = quotaCache.Prompt, quotaCache.MessageID, quotaCache.AssistantUUID
-				outcome.Cache = cache
+			// A quota pause stops the turn as its next request starts, after
+			// a tool result or a queued message joined the conversation. Keep
+			// the cache the last completed response read, and let the
+			// keepalive resume only up to it (see pausedKeepaliveCommand).
+			if done := tally.CompletedClaudeRequest(); outcome.Code == ChatQuotaPaused &&
+				done.Conversation == cache.Conversation && done.AssistantUUID != "" && done.Prompt.Prompt > 0 {
+				cache.Prompt, cache.MessageID, cache.AssistantUUID = done.Prompt, done.MessageID, done.AssistantUUID
 			}
+			outcome.Cache = cache
 		}
 		if s.Usage.Flush(&tally, time.Since(turnStart)) == 0 && !local {
 			log.Printf("usage: 会话 %s 回合结束但未记到用量（agent=%s），该回合消耗不会进报表", in.SessionID, sess.Agent)
@@ -491,7 +493,6 @@ func (s Service) Run(parent context.Context, in Input, receipt Observation) {
 				pauseDue = true
 			}
 			if event.Requesting && pauseDue && !paused.Load() && !timedOut.Load() && !userStopped() {
-				quotaCache = tally.CompletedClaudeRequest()
 				paused.Store(true)
 				r.Interrupt()
 				time.AfterFunc(TurnStopGrace, func() { cancelTurn(context.Canceled) })
