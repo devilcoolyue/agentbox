@@ -16,6 +16,7 @@
 
 - 新增接口 `POST /api/sessions/{id}/files/create`、`POST /api/sessions/{id}/files/copy`，`GET /api/sessions/{id}/archive` 新增可选参数 `path`。无数据库迁移，无需更新 Agent 镜像。
 - 新增接口 `GET /api/sessions/{id}/term-record/stream`（WebSocket）、`GET /api/sessions/{id}/term-record/{conversation}/older`、`POST /api/sessions/{id}/term-record/{terminal}/input`。无数据库、配置或 Agent 镜像改动。
+- Go 升级到 1.26.12，`golang.org/x/net` 升级到 v0.64.0，修复 GO-2026-7037、GO-2026-7039、GO-2026-7049、GO-2026-7051、GO-2026-7052（net/http、httputil 与 mime/multipart 的资源消耗问题，以及经 HTTPS 代理的 HTTP/2 连接复用错误）；OpenTelemetry 升级到 v1.47.0，修复 GO-2026-6974。
 
 ## v0.1.20 — 2026-11-12
 

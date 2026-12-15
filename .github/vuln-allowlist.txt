@@ -16,3 +16,4 @@ GO-2026-5668   docker cp 符号链接竞态可在宿主创建任意空文件；a
 GO-2026-5617   docker cp 竞态可把 bind mount 重定向到宿主路径；同上，不使用 docker cp
 GO-2026-4887   Moby 在超大请求体下 AuthZ 插件被绕过；agentbox 未启用任何 AuthZ 插件
 GO-2026-4883   Moby 插件权限校验 off-by-one；agentbox 不安装/授权 Docker 插件
+GO-2026-7067   Moby 加密 Swarm overlay 网络可被本机普通用户注入数据帧；agentbox 不用 Swarm，工作空间只用 bridge 网络（dockerx/netaccess.go 也拒绝其他驱动）

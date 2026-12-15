@@ -119,11 +119,11 @@
   },
   {
     "module": "github.com/go-logr/logr",
-    "version": "v1.4.3",
+    "version": "v1.4.4",
     "source": "https://github.com/go-logr/logr",
     "files": [
       {
-        "path": "third_party/go/github.com_go-logr_logr@v1.4.3/LICENSE",
+        "path": "third_party/go/github.com_go-logr_logr@v1.4.4/LICENSE",
         "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
       }
     ]
@@ -310,77 +310,88 @@
   },
   {
     "module": "go.opentelemetry.io/otel",
-    "version": "v1.44.0",
+    "version": "v1.47.0",
     "source": "https://go.opentelemetry.io/otel",
     "files": [
       {
-        "path": "third_party/go/go.opentelemetry.io_otel@v1.44.0/LICENSE",
+        "path": "third_party/go/go.opentelemetry.io_otel@v1.47.0/LICENSE",
+        "sha256": "1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40"
+      }
+    ]
+  },
+  {
+    "module": "go.opentelemetry.io/otel/log",
+    "version": "v1.47.0",
+    "source": "https://go.opentelemetry.io/otel/log",
+    "files": [
+      {
+        "path": "third_party/go/go.opentelemetry.io_otel_log@v1.47.0/LICENSE",
         "sha256": "1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40"
       }
     ]
   },
   {
     "module": "go.opentelemetry.io/otel/metric",
-    "version": "v1.44.0",
+    "version": "v1.47.0",
     "source": "https://go.opentelemetry.io/otel/metric",
     "files": [
       {
-        "path": "third_party/go/go.opentelemetry.io_otel_metric@v1.44.0/LICENSE",
+        "path": "third_party/go/go.opentelemetry.io_otel_metric@v1.47.0/LICENSE",
         "sha256": "1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40"
       }
     ]
   },
   {
     "module": "go.opentelemetry.io/otel/trace",
-    "version": "v1.44.0",
+    "version": "v1.47.0",
     "source": "https://go.opentelemetry.io/otel/trace",
     "files": [
       {
-        "path": "third_party/go/go.opentelemetry.io_otel_trace@v1.44.0/LICENSE",
+        "path": "third_party/go/go.opentelemetry.io_otel_trace@v1.47.0/LICENSE",
         "sha256": "1ae07514be1d7bb33f0698f8d91fb51b8b9fe1463157ec1c72081a49b9bc6f40"
       }
     ]
   },
   {
     "module": "golang.org/x/crypto",
-    "version": "v0.57.0",
+    "version": "v0.60.0",
     "source": "https://golang.org/x/crypto",
     "files": [
       {
-        "path": "third_party/go/golang.org_x_crypto@v0.57.0/LICENSE",
+        "path": "third_party/go/golang.org_x_crypto@v0.60.0/LICENSE",
         "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
       }
     ]
   },
   {
     "module": "golang.org/x/net",
-    "version": "v0.60.0",
+    "version": "v0.64.0",
     "source": "https://golang.org/x/net",
     "files": [
       {
-        "path": "third_party/go/golang.org_x_net@v0.60.0/LICENSE",
+        "path": "third_party/go/golang.org_x_net@v0.64.0/LICENSE",
         "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
       }
     ]
   },
   {
     "module": "golang.org/x/sys",
-    "version": "v0.48.0",
+    "version": "v0.50.0",
     "source": "https://golang.org/x/sys",
     "files": [
       {
-        "path": "third_party/go/golang.org_x_sys@v0.48.0/LICENSE",
+        "path": "third_party/go/golang.org_x_sys@v0.50.0/LICENSE",
         "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
       }
     ]
   },
   {
     "module": "golang.org/x/text",
-    "version": "v0.42.0",
+    "version": "v0.44.0",
     "source": "https://golang.org/x/text",
     "files": [
       {
-        "path": "third_party/go/golang.org_x_text@v0.42.0/LICENSE",
+        "path": "third_party/go/golang.org_x_text@v0.44.0/LICENSE",
         "sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad"
       }
     ]
