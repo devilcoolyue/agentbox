@@ -2,6 +2,9 @@ package agent
 
 import (
 	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
 
 	"agentbox/internal/config"
 )
@@ -49,4 +52,52 @@ func KeepaliveCommand(conversation, dir, model, effort, control string, taskTool
 		return nil, err
 	}
 	return append(cmd, "--max-turns", "1", "--no-session-persistence"), nil
+}
+
+var claudeTranscriptUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// KeepaliveAtMinVersion is the oldest Claude Code a keepalive resumes at a
+// transcript entry with. --resume-session-at is what the Agent SDK's
+// resumeSessionAt option passes; measured against 2.1.280 and 2.1.346.
+var KeepaliveAtMinVersion = [3]int{2, 1, 280}
+
+var claudeVersion = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)$`)
+
+// keepaliveAtSupported reports whether version, as a transcript records it, is
+// a release at or after KeepaliveAtMinVersion. Anything unparseable is not.
+func keepaliveAtSupported(version string) bool {
+	m := claudeVersion.FindStringSubmatch(version)
+	if m == nil {
+		return false
+	}
+	for i, want := range KeepaliveAtMinVersion {
+		got, err := strconv.Atoi(m[i+1])
+		if err != nil {
+			return false
+		}
+		if got != want {
+			return got > want
+		}
+	}
+	return true
+}
+
+// KeepaliveCommandAt resumes a conversation only through the assistant entry
+// uuid: what came after it on disk (a tool result, a message the next request
+// was carrying) stays out of the keepalive request, so it reads the cache the
+// last completed response left instead of writing that tail again. The CLI
+// answers a tool call the entry left open with a short error result of its
+// own. version is the CLI release that wrote the entry.
+func KeepaliveCommandAt(conversation, uuid, version, model, effort, control string, taskTools bool) ([]string, error) {
+	if !claudeTranscriptUUID.MatchString(conversation) || !claudeTranscriptUUID.MatchString(uuid) {
+		return nil, errors.New("invalid Claude keepalive transcript UUID")
+	}
+	if !keepaliveAtSupported(version) {
+		return nil, fmt.Errorf("Claude Code %q cannot resume at a transcript entry", version)
+	}
+	cmd, err := KeepaliveCommand(conversation, "", model, effort, control, taskTools)
+	if err != nil {
+		return nil, err
+	}
+	return append(cmd, "--resume-session-at", uuid), nil
 }

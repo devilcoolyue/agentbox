@@ -58,3 +58,28 @@ func TestKeepaliveCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestKeepaliveCommandAt(t *testing.T) {
+	const session = "11111111-1111-4111-8111-111111111111"
+	const anchor = "22222222-2222-4222-8222-222222222222"
+	for _, version := range []string{"2.1.280", "2.1.346", "2.2.0", "3.0.0"} {
+		args, err := KeepaliveCommandAt(session, anchor, version, "claude-opus-5", "", "", false)
+		if err != nil {
+			t.Fatalf("%s: %v", version, err)
+		}
+		plain, _ := KeepaliveCommand(session, "", "claude-opus-5", "", "", false)
+		if got := strings.Join(args, "\x00"); got != strings.Join(append(plain, "--resume-session-at", anchor), "\x00") {
+			t.Fatalf("%s: %q", version, args)
+		}
+	}
+	for _, version := range []string{"2.1.279", "2.0.999", "1.9.400", "", "2.1", "2.1.280-beta", "v2.1.280"} {
+		if _, err := KeepaliveCommandAt(session, anchor, version, "claude-opus-5", "", "", false); err == nil {
+			t.Fatalf("resumed at an entry with Claude Code %q", version)
+		}
+	}
+	for _, ids := range [][2]string{{"../x", anchor}, {session, "not-a-uuid"}, {session, ""}} {
+		if _, err := KeepaliveCommandAt(ids[0], ids[1], "2.1.346", "claude-opus-5", "", "", false); err == nil {
+			t.Fatalf("accepted %q", ids)
+		}
+	}
+}

@@ -134,6 +134,10 @@ type CachePoint struct {
 	Model, Effort, Control string
 	TaskTools              bool
 	Prompt                 usage.PromptCache
+	// Set after a quota pause: the last completed response, which a keepalive
+	// resumes up to when the transcript still agrees.
+	MessageID     string `json:",omitempty"`
+	AssistantUUID string `json:",omitempty"`
 }
 type Observation interface {
 	Input() store.ChatRequest
@@ -415,6 +419,14 @@ func (s Service) Run(parent context.Context, in Input, receipt Observation) {
 	defer func() {
 		if cache != nil {
 			cache.Prompt = tally.PromptCache()
+			// A quota pause stops the turn as its next request starts, after
+			// a tool result or a queued message joined the conversation. Keep
+			// the cache the last completed response read, and let the
+			// keepalive resume only up to it (see pausedKeepaliveCommand).
+			if done := tally.CompletedClaudeRequest(); outcome.Code == ChatQuotaPaused &&
+				done.Conversation == cache.Conversation && done.AssistantUUID != "" && done.Prompt.Prompt > 0 {
+				cache.Prompt, cache.MessageID, cache.AssistantUUID = done.Prompt, done.MessageID, done.AssistantUUID
+			}
 			outcome.Cache = cache
 		}
 		if s.Usage.Flush(&tally, time.Since(turnStart)) == 0 && !local {
