@@ -16,9 +16,11 @@ import { actionButton } from "./icons.js";
 import { S } from "./state.js";
 import type { FileScope } from "./state.js";
 import type { FileEntry } from "./types.js";
-import { $, withSpin, fmtSize, askConfirm, startDownload, fmtClock } from "./util.js";
+import { $, spinEl, withSpin, fmtSize, askConfirm, startDownload, fmtClock } from "./util.js";
 import { api, fileDownloadURL } from "./api.js";
 import { loadFiles } from "./files.js";
+import { sortEntries } from "./file-sort.js";
+import { hideTip } from "./tip.js";
 import { splitFrontMatter, frontMatterChips } from "./chat-render.js";
 import { SourceEditor } from "./source-editor.js";
 import { markdownPreview } from "./markdown-preview.js";
@@ -36,7 +38,6 @@ const FV = {
   scope: "workspace" as FileScope,
   name: "",
   dirty: false,
-  blobURL: "",
   kind: "plain" as FvKind,
   mode: "preview" as FvMode,
   /** 服务端签发的预览直链，刷新时加 cache-buster 重新载入 */
@@ -94,7 +95,137 @@ function syncChrome() {
   $("fv-save").classList.toggle("hidden", frame);
 }
 
+/* ---------------- 图片：同目录左右翻看 ---------------- */
+
+/* 翻看顺序就是文件列表当前的排序。当前图和左右各一张留在内存里，
+ * 翻过去立刻能看；翻远了的中断下载并释放。seq 让连续快翻时只有最后一张上屏。 */
+interface LoadedImage { url: Promise<string>; drop: () => void; }
+const gallery = { list: [] as FileEntry[], loaded: new Map<string, LoadedImage>(), seq: 0 };
+const PRELOAD_MAX = 20 << 20; // 更大的图等真的翻到再下载
+
+const isImage = (name: string) => IMG_EXT.includes((name.split(".").pop() || "").toLowerCase());
+const imagePath = (name: string) => FV.path.slice(0, FV.path.lastIndexOf("/") + 1) + name;
+const imageAt = () => gallery.list.findIndex((e) => e.name === FV.name);
+
+function nearImages(): FileEntry[] {
+  const at = imageAt();
+  return at < 0 ? [] : [gallery.list[at + 1], gallery.list[at - 1]].filter((e) => !!e);
+}
+
+function preloadNear() {
+  for (const e of nearImages()) if (e.size <= PRELOAD_MAX) fetchImage(imagePath(e.name)).catch(() => {});
+}
+
+function fetchImage(path: string): Promise<string> {
+  const have = gallery.loaded.get(path);
+  if (have) return have.url;
+  const ctrl = new AbortController();
+  let made = "", dropped = false;
+  const url = authFetch(`/api/sessions/${S.current!.id}/file?path=${encodeURIComponent(path)}${qs()}`, ctrl.signal)
+    .then((res) => res.blob())
+    .then((blob) => {
+      if (dropped) throw new Error("aborted");
+      return made = URL.createObjectURL(blob);
+    });
+  url.catch(() => { if (gallery.loaded.get(path)?.url === url) gallery.loaded.delete(path); }); // 失败的下次重取
+  gallery.loaded.set(path, { url, drop: () => { dropped = true; ctrl.abort(); if (made) URL.revokeObjectURL(made); } });
+  return url;
+}
+
+function keepImages(paths: string[]) {
+  for (const [path, img] of [...gallery.loaded]) {
+    if (paths.includes(path)) continue;
+    gallery.loaded.delete(path);
+    img.drop();
+  }
+}
+
+function resetGallery() {
+  gallery.seq++;
+  gallery.list = [];
+  keepImages([]);
+  $("fv-imgwrap").classList.remove("loading");
+  syncGallery();
+}
+
+function syncGallery(loading = false) {
+  const at = imageAt(), many = at >= 0 && gallery.list.length > 1;
+  $("fv-prev").classList.toggle("hidden", !many);
+  $("fv-next").classList.toggle("hidden", !many);
+  // 不用 disabled：刚点过的按钮一禁用，键盘事件就没有落点，← → 会失灵
+  $("fv-prev").setAttribute("aria-disabled", String(at <= 0));
+  $("fv-next").setAttribute("aria-disabled", String(at >= gallery.list.length - 1));
+  if (many) $("fv-state").replaceChildren(...(loading ? [spinEl()] : []), `${at + 1} / ${gallery.list.length}`);
+}
+
+async function showImage() {
+  const seq = ++gallery.seq;
+  keepImages([FV.path, ...nearImages().map((e) => imagePath(e.name))]);
+  $("fv-imgwrap").classList.add("loading"); // 新图到之前旧图变淡，不闪「加载中」
+  syncGallery(true);
+  try {
+    const url = await fetchImage(FV.path);
+    if (seq !== gallery.seq) return;
+    const img = $<HTMLImageElement>("fv-img");
+    img.src = url;
+    await img.decode().catch(() => {}); // 解不开的图照样换上，由浏览器显示破图
+    if (seq !== gallery.seq) return;
+    fvShow("img");
+  } catch (e) {
+    if (seq !== gallery.seq) return;
+    notice(i18nText("图片加载失败：") + (e as Error).message);
+  }
+  $("fv-imgwrap").classList.remove("loading");
+  syncGallery();
+  preloadNear();
+}
+
+/* 列目录与取图同时进行：先看到图，列表到了再出现左右按钮 */
+async function openGallery() {
+  const path = FV.path, scope = FV.scope;
+  const shown = showImage();
+  const list = sortEntries((await listDir()).filter((e) => !e.is_dir && isImage(e.name)));
+  if (FV.path !== path || FV.scope !== scope || !$<HTMLDialogElement>("dlg-file").open) return;
+  gallery.list = list;
+  setMeta(list.find((e) => e.name === FV.name)); // 从对话点进来时还没有大小和权限
+  syncGallery($("fv-imgwrap").classList.contains("loading"));
+  await shown;
+  if (gallery.list === list) preloadNear(); // 图可能比列表先到，那时还不知道左右是谁
+}
+
+function stepImage(delta: number) {
+  const at = imageAt(), ent = at < 0 ? undefined : gallery.list[at + delta];
+  if (!ent) return;
+  FV.path = imagePath(ent.name);
+  FV.name = ent.name;
+  FV.mtime = ent.mtime;
+  $("fv-name").textContent = ent.name;
+  setMeta(ent);
+  void showImage();
+}
+
+$("fv-prev").addEventListener("click", () => stepImage(-1));
+$("fv-next").addEventListener("click", () => stepImage(1));
+// 挂在 document 上：点一下图片后焦点落在 body，弹窗自己收不到按键。没在看图时列表是空的
+document.addEventListener("keydown", (e) => {
+  if (!gallery.list.length || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  e.preventDefault();
+  // 焦点跟到对应的箭头上：弹窗默认停在「下载」，按过键后焦点框会一直框着它
+  $(e.key === "ArrowLeft" ? "fv-prev" : "fv-next").focus();
+  hideTip();
+  stepImage(e.key === "ArrowLeft" ? -1 : 1);
+});
+
 /* ---------------- 打开 ---------------- */
+
+/* 新建的文件：不管什么类型都直接进源码态，光标放好 */
+export async function openEditor(fullRel: string, scope: FileScope) {
+  await openPreview(fullRel, undefined, scope);
+  if (FV.path !== fullRel || FV.scope !== scope) return;
+  await setMode("source");
+  if (FV.path === fullRel && FV.srcLoaded) $("fv-editor").focus();
+}
 
 export async function openPreview(fullRel: string, ent?: FileEntry, scope: FileScope = S.fileScope) {
   scrollMDAnchor = undefined;
@@ -105,7 +236,6 @@ export async function openPreview(fullRel: string, ent?: FileEntry, scope: FileS
   FV.srcLoaded = false;
   FV.url = "";
   FV.mtime = ent?.mtime || "";
-  if (FV.blobURL) { URL.revokeObjectURL(FV.blobURL); FV.blobURL = ""; }
 
   const ext = (FV.name.split(".").pop() || "").toLowerCase();
   FV.kind = HTML_EXT.includes(ext) ? "html" : MD_EXT.includes(ext) ? "md" : "plain";
@@ -114,11 +244,13 @@ export async function openPreview(fullRel: string, ent?: FileEntry, scope: FileS
   $("fv-name").textContent = FV.name;
   setMeta(ent);
   $("fv-state").textContent = "";
+  resetGallery();
   $<HTMLButtonElement>("fv-save").disabled = true;
   $("fv-notice").replaceChildren(withSpin(() => i18nText("加载中…")));
   fvShow("notice");
   syncChrome();
   $<HTMLDialogElement>("dlg-file").showModal();
+  hideTip(); // 文件名上的「预览 / 编辑」气泡在顶层，不收掉会盖在弹窗上
 
   // 从对话点进来时没有 ent，补一次 stat 把大小/权限填上
   const fillMeta = () => {
@@ -155,15 +287,8 @@ export async function openPreview(fullRel: string, ent?: FileEntry, scope: FileS
     syncChrome();
     return;
   }
-  if (IMG_EXT.includes(ext)) {
-    try {
-      const res = await authFetch(fileAPI());
-      FV.blobURL = URL.createObjectURL(await res.blob());
-      $<HTMLImageElement>("fv-img").src = FV.blobURL;
-      fvShow("img");
-    } catch (e) {
-      notice(i18nText("图片加载失败：") + (e as Error).message);
-    }
+  if (isImage(FV.name)) {
+    await openGallery();
     return;
   }
   await loadSource(ent?.size ?? 0);
@@ -175,25 +300,26 @@ function setMeta(ent?: FileEntry) {
   $("fv-meta").textContent = `${rootName}/${FV.path}${tail}`;
 }
 
-async function authFetch(url: string) {
-  const res = await fetch(url, { headers: { Authorization: "Bearer " + S.token } });
+async function authFetch(url: string, signal?: AbortSignal) {
+  const res = await fetch(url, { headers: { Authorization: "Bearer " + S.token }, signal });
   if (!res.ok) throw new Error(res.statusText);
   return res;
 }
 
+/* 本文件所在目录的列表，读不到当作空 */
+async function listDir(): Promise<FileEntry[]> {
+  const dir = FV.path.split("/").slice(0, -1).join("/");
+  try {
+    return await api<FileEntry[]>(`/sessions/${S.current!.id}/files?path=${encodeURIComponent(dir)}${qs()}`);
+  } catch (_) {
+    return [];
+  }
+}
+
 /* 目录列表里捞出本文件的条目：既用于补元信息，也用于轮询 mtime */
 async function statFile(): Promise<FileEntry | null> {
-  const cut = FV.path.lastIndexOf("/");
-  const dir = cut < 0 ? "" : FV.path.slice(0, cut);
-  const name = cut < 0 ? FV.path : FV.path.slice(cut + 1);
-  try {
-    const list = await api<FileEntry[]>(
-      `/sessions/${S.current!.id}/files?path=${encodeURIComponent(dir)}${qs()}`,
-    );
-    return list.find((e) => e.name === name) || null;
-  } catch (_) {
-    return null;
-  }
+  const name = FV.path.split("/").pop();
+  return (await listDir()).find((e) => e.name === name) || null;
 }
 
 /* ---------------- 源码态 ---------------- */
@@ -487,7 +613,7 @@ async function closePreview() {
   stopPoll();
   FV.dirty = false;
   FV.url = "";
-  if (FV.blobURL) { URL.revokeObjectURL(FV.blobURL); FV.blobURL = ""; }
+  resetGallery();
   $<HTMLTextAreaElement>("fv-editor").value = "";
   sourceEditor.load("");
   $("fv-md").replaceChildren();

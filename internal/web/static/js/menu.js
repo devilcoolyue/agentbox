@@ -11,13 +11,13 @@ let dismissedAt = -Infinity;
 export function closeMenu(focusButton = false) {
     if (!current)
         return;
-    const { pop, btn } = current;
+    const { pop, btn, back } = current;
     current = null;
     // 淡出期间节点还在，但已经 inert、也不再是 current：点击和键盘都落不到它身上
     leave(pop, () => pop.remove(), pop.dataset.side === "top" ? 4 : -4);
     btn?.setAttribute("aria-expanded", "false");
     if (focusButton)
-        btn?.focus();
+        (btn || back)?.focus();
 }
 /** 刚刚有一下点在菜单外把它收起了：那一下只是收菜单，触摸处不该再当成点击 */
 export function menuJustDismissed() { return performance.now() - dismissedAt < 600; }
@@ -95,6 +95,27 @@ export function openMenuAt(x, y, items) {
     pop.style.top = Math.max(edge, top) + "px";
     pop.dataset.side = top < y ? "top" : "bottom";
     enter(pop, pop.dataset.side === "top" ? 4 : -4);
+}
+/* 右键菜单：左上角贴着鼠标，右边或下边放不下就翻到另一侧，与系统文件管理器一致。
+ * 键盘的菜单键 / Shift+F10 也会触发 contextmenu，所以焦点移进菜单，Esc 再还回去。 */
+export function openContextMenu(e, items) {
+    e.preventDefault();
+    e.stopPropagation();
+    closeMenu();
+    const back = document.activeElement;
+    const pop = buildMenu(items);
+    pop.addEventListener("contextmenu", (ev) => ev.preventDefault());
+    document.body.append(pop);
+    hideTip();
+    current = { pop, btn: null, back };
+    const w = pop.offsetWidth, h = pop.offsetHeight, edge = 8;
+    const { clientX: x, clientY: y } = e;
+    const up = y + h > innerHeight - edge && y - h >= edge;
+    pop.style.left = Math.max(edge, x + w > innerWidth - edge ? x - w : x) + "px";
+    pop.style.top = Math.max(edge, up ? y - h : Math.min(y, innerHeight - h - edge)) + "px";
+    pop.dataset.side = up ? "top" : "bottom";
+    enter(pop, up ? 4 : -4);
+    pop.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
 }
 /* 「⋯」按钮：items 每次打开时重新取，禁用/隐藏状态随当前数据走。 */
 export function moreButton(items, label = () => i18nText("更多操作")) {

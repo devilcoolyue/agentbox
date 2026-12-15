@@ -233,6 +233,64 @@ func TestHandleFileMkdirAndRename(t *testing.T) {
 	}
 }
 
+func TestHandleFileCreate(t *testing.T) {
+	s, sess := newTestServer(t)
+	ws := s.workspaceDir(sess)
+	create := func(body string) int {
+		req := httptest.NewRequest(http.MethodPost, "/x/files/create", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		s.handleFileCreate(w, req, sess)
+		return w.Code
+	}
+	if err := os.Mkdir(filepath.Join(ws, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := create(`{"scope":"workspace","dir":"docs","name":"笔记.txt"}`); code != http.StatusOK {
+		t.Fatalf("create status = %d, want 200", code)
+	}
+	note := filepath.Join(ws, "docs", "笔记.txt")
+	if fi, err := os.Stat(note); err != nil || !fi.Mode().IsRegular() || fi.Size() != 0 || fi.Mode().Perm() != 0o644 {
+		t.Fatalf("created file = %v, %v", fi, err)
+	}
+
+	// A taken name must never lose its content.
+	if err := os.WriteFile(note, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := create(`{"scope":"workspace","dir":"docs","name":"笔记.txt"}`); code != http.StatusConflict {
+		t.Fatalf("create conflict status = %d, want 409", code)
+	}
+	if data, err := os.ReadFile(note); err != nil || string(data) != "keep" {
+		t.Fatalf("existing file changed: %q, %v", data, err)
+	}
+	if code := create(`{"scope":"workspace","dir":"","name":"docs"}`); code != http.StatusConflict {
+		t.Fatalf("create over directory status = %d, want 409", code)
+	}
+
+	// Neither a dangling link nor a linked parent may lead outside the workspace.
+	outside := t.TempDir()
+	if err := os.Symlink(filepath.Join(outside, "new"), filepath.Join(ws, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(ws, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if code := create(`{"scope":"workspace","dir":"","name":"dangling"}`); code == http.StatusOK {
+		t.Fatal("create followed a dangling symlink")
+	}
+	if code := create(`{"scope":"workspace","dir":"escape","name":"new"}`); code == http.StatusOK {
+		t.Fatal("create went through a symlinked directory")
+	}
+	if left, err := os.ReadDir(outside); err != nil || len(left) != 0 {
+		t.Fatalf("outside directory changed: %v, %v", left, err)
+	}
+	for _, name := range []string{"", "..", "a/b"} {
+		if code := create(`{"scope":"workspace","dir":"","name":"` + name + `"}`); code != http.StatusBadRequest {
+			t.Fatalf("create %q status = %d, want 400", name, code)
+		}
+	}
+}
+
 func TestHandleRenameSession(t *testing.T) {
 	s, sess := newTestServer(t)
 	sess.Status = store.StatusStopped

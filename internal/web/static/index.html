@@ -688,7 +688,7 @@
               <span id="upload-progress-text" class="mono"></span>
             </div>
             <div id="files-head" class="files-head hidden">
-              <span data-i18n-text="[&quot;名称&quot;]">名称</span><span data-i18n-text="[&quot;权限&quot;]">权限</span><span class="num" data-i18n-text="[&quot;大小&quot;]">大小</span><span data-i18n-text="[&quot;修改时间&quot;]">修改时间</span><span class="factions-head" data-i18n-text="[&quot;操作&quot;]">操作</span>
+              <span><button type="button" class="files-sort" data-sort="name" data-i18n-text="[&quot;名称&quot;]">名称</button></span><span data-i18n-text="[&quot;权限&quot;]">权限</span><span class="num"><button type="button" class="files-sort" data-sort="size" data-i18n-text="[&quot;大小&quot;]">大小</button></span><span><button type="button" class="files-sort" data-sort="mtime" data-i18n-text="[&quot;修改时间&quot;]">修改时间</button></span><span class="factions-head" data-i18n-text="[&quot;操作&quot;]">操作</span>
             </div>
             <div id="files-list" class="files-list"></div>
           </section>
@@ -2090,6 +2090,9 @@
       <div id="fv-mdwrap" class="fv-mdwrap hidden"><div id="fv-md" class="fv-md"></div></div>
       <div id="fv-imgwrap" class="fv-imgwrap hidden"><img id="fv-img" alt=""></div>
       <div id="fv-notice" class="fv-notice hidden"></div>
+      <!-- 同目录图片左右翻看；键盘 ← → 同效 -->
+      <button type="button" id="fv-prev" class="fv-nav hidden" aria-label="上一张" data-tip="上一张（←）" data-icon="chevron-left" data-i18n-attrs="{&quot;aria-label&quot;:&quot;上一张&quot;,&quot;data-tip&quot;:&quot;上一张（←）&quot;}"></button>
+      <button type="button" id="fv-next" class="fv-nav hidden" aria-label="下一张" data-tip="下一张（→）" data-icon="chevron-right" data-i18n-attrs="{&quot;aria-label&quot;:&quot;下一张&quot;,&quot;data-tip&quot;:&quot;下一张（→）&quot;}"></button>
     </div>
   </div>
 </dialog>

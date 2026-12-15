@@ -2,9 +2,18 @@
 
 ## 未发布
 
+### 新增功能
+
+- 文件页按资源管理器的习惯补齐：右键菜单（打开、下载、复制、剪切、粘贴、新建文件夹、新建文本文件、复制路径、重命名、移动、删除），按名称、大小、修改时间排序，Ctrl / Shift 多选，常用快捷键，拖到文件夹里移动，文件夹可单独打包下载。在电脑上复制的文件或截图可以直接 Ctrl+V 上传到当前目录。复制、移动和新建遇到同名都不会覆盖。
+- 图片预览可以用左右按钮或键盘 ← → 翻看同一文件夹里的其他图片，显示当前是第几张，并提前载入相邻的图片。
+
 ### Bug 修复
 
 - `abox-remote` 连接 Windows：自带的 PowerShell 5.1 不再随机卡住（表现为 `doctor` 登录成功后报 `cannot reach the machine`，`exec`、传文件同样受影响）；中文等非 UTF-8 系统上 `doctor` 不再以 `UnicodeDecodeError` 退出；用推荐的普通账号接入时 `cancel` 能真正结束任务及其子进程，不再因 `taskkill` 被拒绝访问而让任务继续运行。更新服务端后，已有空间重新启动即可拿到新版工具，本机不用改动。
+
+### 升级与兼容
+
+- 新增接口 `POST /api/sessions/{id}/files/create`、`POST /api/sessions/{id}/files/copy`，`GET /api/sessions/{id}/archive` 新增可选参数 `path`。无数据库迁移，无需更新 Agent 镜像。
 
 ## v0.1.20 — 2026-11-12
 

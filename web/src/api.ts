@@ -100,10 +100,10 @@ export function skillFileURL(skill: string, path: string, scope: string, dl = fa
     (dl ? "&dl=1" : "") + `&token=${encodeURIComponent(S.token)}`;
 }
 
-/* 整个范围打包成 zip 的下载直链 */
-export function archiveDownloadURL(scope?: FileScope) {
+/* 整个范围（或其中一个文件夹）打包成 zip 的下载直链 */
+export function archiveDownloadURL(scope?: FileScope, path = "") {
   const sq=scope?(scope==="shared"?"&scope=shared":""):scopeQS();
-  return `/api/sessions/${S.current!.id}/archive?token=${encodeURIComponent(S.token)}${sq}`;
+  return `/api/sessions/${S.current!.id}/archive?token=${encodeURIComponent(S.token)}${sq}${path ? "&path=" + encodeURIComponent(path) : ""}`;
 }
 
 /* /shared/ 下任意文件（.images 图片、.file 附件）转成可访问的 URL。

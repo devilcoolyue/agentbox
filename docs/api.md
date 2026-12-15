@@ -42,12 +42,14 @@ DELETE /api/sessions/{id}?purge=1   删除（purge 同时清除文件、配置�
 
 ```text
 POST   /api/sessions/{id}/upload    上传 multipart(file)，普通文件或 zip/tar.gz/tgz/tar；?path= 指定目标子目录（默认根目录），clear=1 先清空该目标目录
-GET    /api/sessions/{id}/archive   打包下载 (zip)
+GET    /api/sessions/{id}/archive   打包下载 (zip)；?path= 只打包该文件夹
 GET    /api/sessions/{id}/files     文件列表（含权限/大小/时间）?path=
 DELETE /api/sessions/{id}/files     递归删除文件或目录 ?path=
 POST   /api/sessions/{id}/files/move  移动文件或目录
                                       {source_scope,source_path,destination_scope,destination_dir}
+POST   /api/sessions/{id}/files/copy  复制文件或目录，参数同 move；同名时自动加「 (2)」，不覆盖，返回实际 path
 POST   /api/sessions/{id}/files/mkdir 新建文件夹 {scope,dir,name}
+POST   /api/sessions/{id}/files/create 新建空文件 {scope,dir,name}；同名已存在返回 409，不覆盖
 POST   /api/sessions/{id}/files/rename 重命名文件或目录 {scope,path,name}
 GET    /api/sessions/{id}/file      读单个文件 ?path=；dl=1 强制下载
 PUT    /api/sessions/{id}/file      保存文件内容（body 即内容，上限 16MB）

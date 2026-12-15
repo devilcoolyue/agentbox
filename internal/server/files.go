@@ -205,6 +205,16 @@ func (s *Server) handleArchive(w http.ResponseWriter, r *http.Request, sess stor
 	if r.URL.Query().Get("scope") == "shared" {
 		name = "shared.zip"
 	}
+	// ?path= packs one folder instead of the whole scope.
+	if path := filepath.Clean(filepath.FromSlash(r.URL.Query().Get("path"))); path != "." {
+		sub, err := root.Sub(path)
+		if err != nil {
+			writeFileOpErr(w, err)
+			return
+		}
+		defer sub.Close()
+		root, name = sub, filepath.Base(path)+".zip"
+	}
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
 	if err := archivex.ZipRoot(w, root); err != nil {
@@ -388,7 +398,7 @@ func (s *Server) handleFileMove(w http.ResponseWriter, r *http.Request, sess sto
 }
 
 // validFileName accepts a single non-empty path component (no separators, not
-// "."/".."), used by mkdir and rename where only the leaf name is user-supplied.
+// "."/".."), used by mkdir, create and rename where only the leaf name is user-supplied.
 func validFileName(name string) (string, bool) {
 	name = strings.TrimSpace(name)
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) || strings.ContainsRune(name, 0) {
@@ -397,14 +407,24 @@ func validFileName(name string) (string, bool) {
 	return name, true
 }
 
-type mkdirRequest struct {
+type newEntryRequest struct {
 	Scope string `json:"scope"`
 	Dir   string `json:"dir"`  // 父目录（相对根，空=根）
-	Name  string `json:"name"` // 新目录名（单段）
+	Name  string `json:"name"` // 新目录 / 文件名（单段）
 }
 
 func (s *Server) handleFileMkdir(w http.ResponseWriter, r *http.Request, sess store.Session) {
-	var req mkdirRequest
+	s.createFileEntry(w, r, sess, func(parent *safefs.Root, name string) error { return parent.Mkdir(name, 0o755) })
+}
+
+// handleFileCreate makes an empty file. Unlike the editor's PUT it never
+// touches an existing entry: a taken name is a 409.
+func (s *Server) handleFileCreate(w http.ResponseWriter, r *http.Request, sess store.Session) {
+	s.createFileEntry(w, r, sess, func(parent *safefs.Root, name string) error { return parent.CreateFile(name, 0o644) })
+}
+
+func (s *Server) createFileEntry(w http.ResponseWriter, r *http.Request, sess store.Session, create func(*safefs.Root, string) error) {
+	var req newEntryRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -431,7 +451,7 @@ func (s *Server) handleFileMkdir(w http.ResponseWriter, r *http.Request, sess st
 		return
 	}
 	defer parent.Close()
-	if err := parent.Mkdir(name, 0o755); err != nil {
+	if err := create(parent, name); err != nil {
 		if os.IsExist(err) {
 			err = errFileOpConflict
 		}

@@ -107,10 +107,10 @@ export function skillFileURL(skill, path, scope, dl = false) {
         `?path=${encodeURIComponent(path)}&scope=${encodeURIComponent(scope)}&raw=1` +
         (dl ? "&dl=1" : "") + `&token=${encodeURIComponent(S.token)}`;
 }
-/* 整个范围打包成 zip 的下载直链 */
-export function archiveDownloadURL(scope) {
+/* 整个范围（或其中一个文件夹）打包成 zip 的下载直链 */
+export function archiveDownloadURL(scope, path = "") {
     const sq = scope ? (scope === "shared" ? "&scope=shared" : "") : scopeQS();
-    return `/api/sessions/${S.current.id}/archive?token=${encodeURIComponent(S.token)}${sq}`;
+    return `/api/sessions/${S.current.id}/archive?token=${encodeURIComponent(S.token)}${sq}${path ? "&path=" + encodeURIComponent(path) : ""}`;
 }
 /* /shared/ 下任意文件（.images 图片、.file 附件）转成可访问的 URL。
  * 这几个走会话资源的函数都只在有打开会话时才被调用（附件条、终端链接、

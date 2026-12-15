@@ -10,10 +10,12 @@ import type { FileScope } from "./state.js";
 import type { FileEntry, UploadSummary } from "./types.js";
 import { $, askConfirm, fmtDateTime, isImeEnter, isMobile, spinEl, btnBusy, btnDone, fmtSize, startDownload, toast } from "./util.js";
 import { api, archiveDownloadURL, fileDownloadURL, scopeQS } from "./api.js";
-import { openPreview } from "./preview.js";
-import { svgIcon } from "./chat-render.js";
+import { openEditor, openPreview } from "./preview.js";
+import { copyText, svgIcon } from "./chat-render.js";
 import { setTip } from "./tip.js";
-import { bindMenu, moreButton } from "./menu.js";
+import { fileSort, sortEntries, toggleSort, type SortKey } from "./file-sort.js";
+import { bindRow, clearSelection, hasSelection, isSelected, moveSelection, selectAll, selectPaths, selectedItems, syncSelection, type FileItem } from "./file-selection.js";
+import { bindMenu, moreButton, openContextMenu, type MenuItem } from "./menu.js";
 
 /* 树形状态：expanded=已展开的目录（相对当前根），cache=已拉取的目录列表（"" 为当前根），
  * gen=竞态防护——快速连续导航时只让最后一次请求的结果上屏 */
@@ -36,6 +38,7 @@ export function resetTree() {
   if (!uploadView?.()) $("upload-progress").classList.add("hidden");
   tree.expanded.clear();
   tree.cache.clear();
+  clearSelection();
 }
 
 function filesLoadingRow() {
@@ -120,11 +123,12 @@ export async function loadFiles() {
   if (gen !== tree.gen) return;
   $("files-head").classList.toggle("hidden", !entries.length && !S.filePath);
   $("files-list").replaceChildren(frag);
+  syncSelection();
 }
 
 /* 递归拼装树：展开的目录懒加载子项后缩进列出 */
 async function buildRows(frag: DocumentFragment, entries: FileEntry[], base: string, depth: number) {
-  for (const ent of entries) {
+  for (const ent of sortEntries(entries)) {
     const rel = joinRel(base, ent.name);
     frag.appendChild(fileRow(ent, rel, depth));
     if (ent.is_dir && tree.expanded.has(rel)) {
@@ -146,6 +150,12 @@ async function buildRows(frag: DocumentFragment, entries: FileEntry[], base: str
   }
 }
 
+function goUp() {
+  S.filePath = parentRel(S.filePath);
+  resetTree();
+  loadFiles();
+}
+
 function upRow() {
   const row = document.createElement("div");
   row.className = "file-row dir";
@@ -156,13 +166,9 @@ function upRow() {
   buttonLabel(label, () => i18nText("上一级"), "arrow-left");
   label.setAttribute("role", "button");
   label.tabIndex = 0;
-  const up = () => {
-    S.filePath = S.filePath.split("/").slice(0, -1).join("/");
-    resetTree();
-    loadFiles();
-  };
-  label.addEventListener("click", up);
-  label.addEventListener("keydown", (e) => { if (e.key === "Enter") up(); });
+  label.addEventListener("click", goUp);
+  label.addEventListener("keydown", (e) => { if (e.key === "Enter") goUp(); });
+  dropTarget(row, parentRel(S.filePath));
   name.appendChild(label);
   row.appendChild(name);
   row.append(cell(""), cell("", "num"), cell(""), cell(""));
@@ -248,6 +254,16 @@ function fileRow(ent: FileEntry, rel: string, depth: number) {
     cell(ent.mtime ? fmtDateTime(ent.mtime) : "", "ftime"),
     fileActions(ent, joinRel(S.filePath, rel)),
   );
+  const path = joinRel(S.filePath, rel);
+  bindRow(row, { path, ent, open });
+  row.classList.toggle("cut", isCut(path));
+  row.addEventListener("contextmenu", (e) => {
+    if (!isSelected(path)) selectPaths([path]); // 右键没选中的行先选中它；右键选中的行对全部选中生效
+    const picked = selectedItems();
+    openContextMenu(e, picked.length > 1 ? manyMenu(picked) : entryMenu(ent, path, open));
+  });
+  if (matchMedia("(pointer: fine)").matches) dragSource(row, path);
+  if (ent.is_dir) dropTarget(row, path);
   return row;
 }
 
@@ -273,15 +289,16 @@ function fileActions(ent: FileEntry, fullPath: string) {
     const label = /\.html?$/i.test(ent.name) ? i18nText("预览页面") : i18nText("预览渲染");
     actions.append(fileAction(label, "eye", () => openPreview(fullPath, ent)));
   }
-  // 目录没有单文件下载：整包下载走工具条的「下载 zip」
-  const download = () => startDownload(fileDownloadURL(fullPath));
+  const download = () => downloadEntry(ent, fullPath);
   if (!ent.is_dir) {
     const btn = fileAction(i18nText("下载"), "download", download);
     btn.classList.add("desktop-only");
     actions.append(btn);
   }
   const more = moreButton(() => [
-    { label: i18nText("下载"), icon: "download", run: download, hidden: ent.is_dir || !isMobile() },
+    { label: i18nText("下载"), icon: "download", run: download, hidden: !ent.is_dir && !isMobile() },
+    { label: i18nText("复制"), icon: "copy", run: () => setClip(false, [{ path: fullPath, ent }]) },
+    { label: i18nText("剪切"), icon: "cut", run: () => setClip(true, [{ path: fullPath, ent }]) },
     { label: i18nText("重命名"), icon: "rename", run: () => openFileRename(ent, fullPath) },
     { label: i18nText("移动到…"), icon: "move", run: () => openFileMove(ent, fullPath) },
     { label: i18nText("删除"), icon: "trash", danger: true, sep: true, run: () => openFileDelete(ent, fullPath) },
@@ -290,6 +307,328 @@ function fileActions(ent: FileEntry, fullPath: string) {
   actions.append(more);
   return actions;
 }
+
+/* ---------------- 右键菜单 ---------------- */
+
+/* 新建的位置：右键文件夹是在它里面，右键文件是在它旁边，右键空白处是当前目录。
+ * 列表占满时没有空白可点，所以每一行的菜单里也有新建；名称弹窗会写明建在哪里。 */
+function newItems(dir: string): MenuItem[] {
+  return [
+    { label: i18nText("新建文件夹"), icon: "folder-plus", sep: true, disabled: busy(), run: () => openNew("mkdir", dir) },
+    { label: i18nText("新建文本文件"), icon: "file-plus", disabled: busy(), run: () => openNew("create", dir) },
+  ];
+}
+
+function entryMenu(ent: FileEntry, path: string, open: () => void): MenuItem[] {
+  return [
+    { label: i18nText("打开"), icon: ent.is_dir ? "folder" : "eye", run: open },
+    { label: i18nText("下载"), icon: "download", run: () => downloadEntry(ent, path) },
+    { label: i18nText("复制"), icon: "copy", sep: true, run: () => setClip(false, [{ path, ent }]) },
+    { label: i18nText("剪切"), icon: "cut", run: () => setClip(true, [{ path, ent }]) },
+    pasteItem(ent.is_dir ? path : parentRel(path)),
+    ...newItems(ent.is_dir ? path : parentRel(path)),
+    { label: i18nText("复制路径"), icon: "link", sep: true, run: () => void copyPaths([path]) },
+    { label: i18nText("重命名"), icon: "rename", run: () => openFileRename(ent, path) },
+    { label: i18nText("移动到…"), icon: "move", run: () => openFileMove(ent, path) },
+    { label: i18nText("删除"), icon: "trash", danger: true, sep: true, run: () => openFileDelete(ent, path) },
+  ];
+}
+
+function manyMenu(picked: FileItem[]): MenuItem[] {
+  return [
+    { label: i18nText("复制 {p0} 项", { p0: String(picked.length) }), icon: "copy", run: () => setClip(false, picked) },
+    { label: i18nText("剪切 {p0} 项", { p0: String(picked.length) }), icon: "cut", run: () => setClip(true, picked) },
+    { label: i18nText("复制路径"), icon: "link", run: () => void copyPaths(picked.map((item) => item.path)) },
+    { label: i18nText("删除 {p0} 项", { p0: String(picked.length) }), icon: "trash", danger: true, sep: true, run: () => void deleteItems(picked) },
+  ];
+}
+
+const SORTS: [SortKey, () => string][] = [
+  ["name", () => i18nText("按名称排序")],
+  ["mtime", () => i18nText("按修改时间排序")],
+  ["size", () => i18nText("按大小排序")],
+];
+
+function sortItems(): MenuItem[] {
+  const { key: now, desc } = fileSort();
+  return SORTS.map(([key, label], i) => ({
+    label: label() + (key === now ? (desc ? " ↓" : " ↑") : ""),
+    icon: key === now ? "check" : "sort", sep: i === 0, run: () => changeSort(key),
+  }));
+}
+
+function changeSort(key: SortKey) {
+  toggleSort(key);
+  paintSort();
+  void rerenderTree();
+}
+
+/* 表头：当前排序的那一列带箭头，再点一次反过来 */
+function paintSort() {
+  const { key, desc } = fileSort();
+  for (const btn of $("files-head").querySelectorAll<HTMLButtonElement>("[data-sort]")) {
+    const on = btn.dataset.sort === key;
+    btn.dataset.dir = on ? (desc ? "desc" : "asc") : "";
+    btn.setAttribute("aria-pressed", String(on));
+  }
+}
+$("files-head").addEventListener("click", (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-sort]");
+  if (btn) changeSort(btn.dataset.sort as SortKey);
+});
+paintSort();
+
+/* 文件夹打包成 zip 下载 */
+function downloadEntry(ent: FileEntry, path: string) {
+  startDownload(ent.is_dir ? archiveDownloadURL(S.fileScope, path) : fileDownloadURL(path));
+}
+
+const pathText = (paths: string[]) => paths.map((path) => fullScopePath(S.fileScope, path)).join("\n");
+
+async function copyPaths(paths: string[]) {
+  try {
+    await copyText(pathText(paths));
+    toast(i18nText("路径已复制"));
+  } catch (_) {
+    toast(i18nText("复制失败"), true);
+  }
+}
+
+$("files-list").addEventListener("contextmenu", (e) => {
+  if (!S.current) return;
+  clearSelection();
+  openContextMenu(e, [
+    ...newItems(S.filePath),
+    { ...pasteItem(S.filePath), sep: true },
+    { label: i18nText("上传"), icon: "upload", disabled: busy(), run: () => pickUpload(false) },
+    { label: i18nText("刷新"), icon: "refresh", run: () => void loadFiles() },
+    ...sortItems(),
+  ]);
+});
+
+/* ---------------- 复制 / 剪切 / 粘贴 / 拖动 ---------------- */
+
+type ClipItem = Pick<FileItem, "path" | "ent">;
+interface Clip { session: string; scope: FileScope; cut: boolean; items: ClipItem[]; }
+
+/* 剪贴板只在本页、本空间有效；空间文件和共享目录之间可以互相粘贴，跨空间经共享目录中转 */
+let clip: Clip | null = null;
+let transferring = false;
+let dragging: ClipItem[] | null = null;
+
+const busy = () => uploading || transferring;
+const liveClip = () => (clip && clip.session === S.current?.id ? clip : null);
+
+function isCut(path: string) {
+  const c = liveClip();
+  return !!c?.cut && c.scope === S.fileScope && c.items.some((item) => item.path === path);
+}
+
+function paintCut() {
+  for (const row of $("files-list").querySelectorAll<HTMLElement>(".file-row[data-path]")) row.classList.toggle("cut", isCut(row.dataset.path!));
+}
+
+/* 同时把路径放进系统剪贴板：可以直接贴给 Agent，也顶掉之前从电脑复制的文件，
+ * 否则 Ctrl+V 分不清该贴哪一个。native 时由 copy / cut 事件自己写入。 */
+function setClip(cut: boolean, picked: ClipItem[], native = false) {
+  if (!S.current || !picked.length) return;
+  clip = { session: S.current.id, scope: S.fileScope, cut, items: picked.map(({ path, ent }) => ({ path, ent })) };
+  if (!native) copyText(pathText(picked.map((item) => item.path))).catch(() => {});
+  paintCut();
+  toast(cut
+    ? i18nText("已剪切 {p0} 项，到目标文件夹粘贴", { p0: String(picked.length) })
+    : i18nText("已复制 {p0} 项，到目标文件夹粘贴", { p0: String(picked.length) }));
+}
+
+/* 文件夹不能放进它自己里面 */
+function intoItself(item: ClipItem, scope: FileScope, dir: string) {
+  return item.ent.is_dir && scope === S.fileScope && (dir === item.path || dir.startsWith(item.path + "/"));
+}
+
+function pasteItem(dir: string): MenuItem {
+  const c = liveClip();
+  return {
+    label: c ? i18nText("粘贴 {p0} 项", { p0: String(c.items.length) }) : i18nText("粘贴"), icon: "paste",
+    disabled: !c || busy() || c.items.some((item) => intoItself(item, c.scope, dir)),
+    run: () => void pasteInto(dir),
+  };
+}
+
+async function pasteInto(dir: string) {
+  const c = liveClip();
+  if (!c) return;
+  const ok = await transfer(c.cut, c.scope, c.items, dir);
+  if (ok && c.cut && clip === c) { clip = null; paintCut(); }
+}
+
+/* 逐项复制或移动到当前范围的 dir。同名时复制自动加「 (2)」，移动则跳过并说明，都不覆盖。 */
+async function transfer(cut: boolean, from: FileScope, all: ClipItem[], dir: string) {
+  const sess = S.current;
+  if (!sess || busy()) return false;
+  if (all.some((item) => intoItself(item, from, dir))) { toast(i18nText("不能放到自身或其子目录里"), true); return false; }
+  const scope = S.fileScope;
+  // 移动到原来的位置等于没动
+  const todo = cut && from === scope ? all.filter((item) => parentRel(item.path) !== dir) : all;
+  if (!todo.length) return true;
+  transferring = true;
+  const done: string[] = [];
+  let failed = 0, skipped = 0, reason = "";
+  const here = () => S.current?.id === sess.id;
+  $("upload-progress").classList.remove("hidden");
+  try {
+    for (const [i, item] of todo.entries()) {
+      const count = `${item.ent.name}（${i + 1}/${todo.length}）`;
+      setTextRender($("upload-progress-text"), () => (cut ? i18nText("正在移动 ") : i18nText("正在复制 ")) + count);
+      setUploadFill(i / todo.length);
+      try {
+        const res = await api<{ path: string; skipped?: number }>(`/sessions/${sess.id}/files/${cut ? "move" : "copy"}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source_scope: from, source_path: item.path, destination_scope: scope, destination_dir: dir }),
+        });
+        done.push(res.path);
+        skipped += res.skipped || 0;
+      } catch (e) {
+        failed++;
+        reason ||= `${item.ent.name}：${(e as Error).message}`;
+      }
+    }
+  } finally {
+    transferring = false;
+    setUploadFill(0);
+    $("upload-progress").classList.add("hidden");
+  }
+  if (!here()) return !failed;
+  const target = fullScopePath(scope, dir);
+  if (failed) toast(i18nText("{p0} 项没有完成。{p1}", { p0: String(failed), p1: reason }), true);
+  else if (skipped) toast(i18nText("已复制到 {p0}，跳过 {p1} 个管道或套接字文件", { p0: target, p1: String(skipped) }));
+  else toast(cut
+    ? i18nText("已移动 {p0} 项到 {p1}", { p0: String(done.length), p1: target })
+    : i18nText("已复制 {p0} 项到 {p1}", { p0: String(done.length), p1: target }));
+  if (S.fileScope === scope && dir !== S.filePath && (!S.filePath || dir.startsWith(S.filePath + "/"))) tree.expanded.add(treeKey(dir));
+  await loadFiles();
+  if (here() && S.fileScope === scope) { selectPaths(done); syncSelection(); }
+  return !failed;
+}
+
+async function deleteItems(picked: FileItem[]) {
+  const sess = S.current;
+  if (!sess || !picked.length || busy()) return;
+  if (picked.length === 1) { openFileDelete(picked[0].ent, picked[0].path); return; }
+  const scope = S.fileScope;
+  const sample = picked.slice(0, 3).map((item) => item.ent.name).join("、") + (picked.length > 3 ? "…" : "");
+  const ok = await askConfirm(() => i18nText("确认删除选中的 {p0} 项？（{p1}）", { p0: String(picked.length), p1: sample }), {
+    get title() { return i18nText("删除"); },
+    get hint() { return i18nText("文件夹会连同里面的内容一起删除，此操作不可恢复。"); },
+    get okLabel() { return i18nText("删除"); }, icon: "trash", danger: true,
+  });
+  if (!ok || busy()) return;
+  transferring = true;
+  let failed = 0, reason = "";
+  try {
+    for (const item of picked) {
+      try { await api(`/sessions/${sess.id}/files?path=${encodeURIComponent(item.path)}${scopeParam(scope)}`, { method: "DELETE" }); }
+      catch (e) { failed++; reason ||= `${item.ent.name}：${(e as Error).message}`; }
+    }
+  } finally { transferring = false; }
+  if (failed) toast(i18nText("{p0} 项没有完成。{p1}", { p0: String(failed), p1: reason }), true);
+  else toast(i18nText("已删除 {p0} 项", { p0: String(picked.length) }));
+  if (S.current?.id === sess.id) loadFiles();
+}
+
+/* 拖到文件夹、「上一级」或路径栏 = 移动，按住 Ctrl（Mac 为 Option）= 复制 */
+function dragSource(row: HTMLElement, path: string) {
+  row.draggable = true;
+  row.addEventListener("dragstart", (e) => {
+    if (!e.dataTransfer || busy()) { e.preventDefault(); return; }
+    if (!isSelected(path)) selectPaths([path]);
+    dragging = selectedItems();
+    e.dataTransfer.effectAllowed = "copyMove";
+    e.dataTransfer.setData("text/plain", pathText(dragging.map((item) => item.path)));
+  });
+  row.addEventListener("dragend", () => { dragging = null; });
+}
+
+function dropTarget(el: HTMLElement, dir: string) {
+  const allowed = () => !!dragging && !dragging.some((item) => intoItself(item, S.fileScope, dir) || parentRel(item.path) === dir);
+  el.addEventListener("dragover", (e) => {
+    if (!allowed()) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = e.ctrlKey || e.altKey ? "copy" : "move";
+    el.classList.add("drop-into");
+  });
+  el.addEventListener("dragleave", (e) => { if (!el.contains(e.relatedTarget as Node | null)) el.classList.remove("drop-into"); });
+  el.addEventListener("drop", (e) => {
+    el.classList.remove("drop-into");
+    if (!allowed()) return;
+    e.preventDefault();
+    const moved = dragging!;
+    dragging = null;
+    void transfer(!(e.ctrlKey || e.altKey), S.fileScope, moved, dir);
+  });
+}
+
+/* ---------------- 快捷键 ---------------- */
+
+/* 文件页正显示着、没有弹窗、也不是在输入框里打字 */
+function filesFocused(e: Event) {
+  return !!S.current && !e.defaultPrevented && $("tab-files").getClientRects().length > 0 && !document.querySelector("dialog[open]")
+    && !(e.target as HTMLElement).closest?.("input, textarea, select, [contenteditable]");
+}
+
+for (const kind of ["copy", "cut"] as const) {
+  document.addEventListener(kind, (e) => {
+    const picked = filesFocused(e) ? selectedItems() : [];
+    if (!picked.length || String(getSelection())) return; // 选中了文字就照常复制文字
+    e.preventDefault();
+    e.clipboardData?.setData("text/plain", pathText(picked.map((item) => item.path)));
+    setClip(kind === "cut", picked, true);
+  });
+}
+
+/* 系统剪贴板里有文件（在电脑上复制的文件、截图）就上传到当前目录，否则粘贴本页复制的 */
+document.addEventListener("paste", (e) => {
+  if (!filesFocused(e)) return;
+  const files = [...(e.clipboardData?.files || [])];
+  if (!files.length && !liveClip()) return;
+  e.preventDefault();
+  if (files.length) void pasteUpload(files); else void pasteInto(S.filePath);
+});
+
+async function pasteUpload(files: File[]) {
+  if (busy()) return;
+  // 截图在剪贴板里都叫 image.png，换成带时间的名字，免得一张盖掉一张
+  const now = new Date(), two = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+  const named = files.map((f) => f.name === "image.png" ? new File([f], `${i18nText("截图")}-${stamp}.png`, { type: f.type }) : f);
+  const have = new Set((tree.cache.get("") || []).map((ent) => ent.name));
+  const clash = named.filter((f) => have.has(f.name)).map((f) => f.name);
+  if (clash.length && !await askConfirm(() => i18nText("当前目录已有 {p0}，继续会覆盖。", { p0: clash.join("、") }), {
+    get title() { return i18nText("覆盖同名文件"); }, get okLabel() { return i18nText("覆盖"); }, icon: "upload", danger: true,
+  })) return;
+  uploadFiles(named);
+}
+
+document.addEventListener("keydown", (e) => {
+  const at = document.activeElement as HTMLElement | null;
+  const idle = !at || at === document.body;
+  if (!filesFocused(e) || e.isComposing || !(idle || $("tab-files").contains(at))) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const picked = selectedItems();
+  if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "a") selectAll();
+  else if ((e.key === "Delete" && !mod) || (e.key === "Backspace" && e.metaKey)) { if (!picked.length) return; void deleteItems(picked); }
+  else if (mod || e.altKey) return;
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if ($("files-list").contains(at)) at!.blur(); // 焦点留在旧的一行上，回车会打开那一行
+    moveSelection(e.key === "ArrowDown" ? 1 : -1, e.shiftKey);
+  }
+  else if (e.key === "F2" && picked.length === 1) openFileRename(picked[0].ent, picked[0].path);
+  else if (e.key === "Enter" && idle && picked.length === 1) picked[0].open();
+  else if (e.key === "Backspace" && S.filePath) goUp();
+  else if (e.key === "Escape" && hasSelection()) clearSelection();
+  else return;
+  e.preventDefault();
+});
 
 /* ---------------- 移动 / 删除 ---------------- */
 
@@ -567,29 +906,53 @@ $("file-delete-ok").addEventListener("click", async () => {
   }
 });
 
-/* ---------------- 新建文件夹 / 重命名（复用 dlg-file-name） ---------------- */
+/* ---------------- 新建文件夹 / 新建文本文件 / 重命名（复用 dlg-file-name） ---------------- */
 
 const nameOp: {
-  /** "rename" | "mkdir" */
-  mode: string;
+  mode: "rename" | "mkdir" | "create";
+  /** 新建的父目录（相对范围根） */
+  dir: string;
   entry: FileEntry | null;
   sourcePath: string;
   scope: FileScope;
   busy: boolean;
-} = { mode: "", entry: null, sourcePath: "", scope: "workspace", busy: false };
+} = { mode: "mkdir", dir: "", entry: null, sourcePath: "", scope: "workspace", busy: false };
 
-function openMkdir() {
+/* 相对当前浏览目录的路径，即 tree 里用的键；dir 总在当前目录之内 */
+function treeKey(dir: string) {
+  return S.filePath ? dir.slice(S.filePath.length + 1) : dir;
+}
+
+/* 默认文件名，已有同名时依次加 (2)、(3)…；没展开过的目录不知道有什么，撞名由服务端拒绝 */
+function freeTextName(dir: string) {
+  const taken = new Set((tree.cache.get(treeKey(dir)) || []).map((entry) => entry.name));
+  const base = i18nText("新建文本");
+  let name = base + ".txt";
+  for (let i = 2; taken.has(name); i++) name = `${base} (${i}).txt`;
+  return name;
+}
+
+function openNew(mode: "mkdir" | "create", dir: string) {
   if (!S.current) return;
-  nameOp.mode = "mkdir";
+  nameOp.mode = mode;
+  nameOp.dir = dir;
   nameOp.entry = null;
   nameOp.scope = S.fileScope;
   nameOp.busy = false;
-  setText($("file-name-title"), "新建文件夹");
-  setText($("file-name-label"), "在 {p0} 下新建", { p0: String(fullScopePath(S.fileScope, S.filePath)) });
-  $<HTMLInputElement>("file-name-input").value = "";
+  setTextRender($("file-name-title"), () => mode === "mkdir" ? i18nText("新建文件夹") : i18nText("新建文本文件"));
+  setText($("file-name-label"), "在 {p0} 下新建", { p0: String(fullScopePath(S.fileScope, dir)) });
+  showNameDialog(mode === "mkdir" ? "" : freeTextName(dir), mode === "mkdir");
+}
+
+function showNameDialog(name: string, isDir: boolean) {
+  const input = $<HTMLInputElement>("file-name-input");
+  input.value = name;
   setInlineError("file-name-error", "");
   $<HTMLDialogElement>("dlg-file-name").showModal();
-  $("file-name-input").focus();
+  input.focus();
+  // 选中主名部分（不含扩展名），改名更顺手
+  const dot = isDir ? -1 : name.lastIndexOf(".");
+  input.setSelectionRange(0, dot > 0 ? dot : name.length);
 }
 
 function openFileRename(ent: FileEntry, path: string) {
@@ -600,14 +963,7 @@ function openFileRename(ent: FileEntry, path: string) {
   nameOp.busy = false;
   setTextRender($("file-name-title"), () => ent.is_dir ? i18nText("重命名文件夹") : i18nText("重命名文件"));
   setText($("file-name-label"), "新名称");
-  $<HTMLInputElement>("file-name-input").value = ent.name;
-  setInlineError("file-name-error", "");
-  $<HTMLDialogElement>("dlg-file-name").showModal();
-  const input = $<HTMLInputElement>("file-name-input");
-  input.focus();
-  // 选中主名部分（不含扩展名），改名更顺手
-  const dot = ent.is_dir ? -1 : ent.name.lastIndexOf(".");
-  input.setSelectionRange(0, dot > 0 ? dot : ent.name.length);
+  showNameDialog(ent.name, ent.is_dir);
 }
 
 function closeFileName() {
@@ -624,33 +980,39 @@ async function submitFileName() {
   setInlineError("file-name-error", "");
   btnBusy($("file-name-ok"), () => i18nText("提交中…"));
   try {
-    if (nameOp.mode === "mkdir") {
-      await api(`/sessions/${sess.id}/files/mkdir`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scope: nameOp.scope, dir: S.filePath, name }),
-      });
-      toast(i18nText("文件夹已创建"));
-    } else {
+    const { mode, dir, scope } = nameOp;
+    if (mode === "rename") {
       await api(`/sessions/${sess.id}/files/rename`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scope: nameOp.scope, path: nameOp.sourcePath, name }),
+        body: JSON.stringify({ scope, path: nameOp.sourcePath, name }),
       });
       toast(i18nText("已重命名"));
+      $<HTMLDialogElement>("dlg-file-name").close();
+      const renamed = joinRel(parentRel(nameOp.sourcePath), name);
+      void loadFiles().then(() => { selectPaths([renamed]); syncSelection(); });
+      return;
     }
+    await api(`/sessions/${sess.id}/files/${mode}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope, dir, name }),
+    });
     $<HTMLDialogElement>("dlg-file-name").close();
-    resetTree();
+    // 保留展开状态；建在下级目录里时把它展开，新建的东西才看得见
+    if (dir !== S.filePath) tree.expanded.add(treeKey(dir));
     loadFiles();
+    if (mode === "mkdir") toast(i18nText("文件夹已创建"));
+    else void openEditor(joinRel(dir, name), scope); // 建好直接打开，接着就能写
   } catch (e) {
-    setInlineError("file-name-error", (nameOp.mode === "mkdir" ? i18nText("创建失败：") : i18nText("重命名失败：")) + (e as Error).message);
+    setInlineError("file-name-error", (nameOp.mode === "rename" ? i18nText("重命名失败：") : i18nText("创建失败：")) + (e as Error).message);
   } finally {
     nameOp.busy = false;
     btnDone($("file-name-ok"));
   }
 }
 
-$("btn-mkdir").addEventListener("click", openMkdir);
+$("btn-mkdir").addEventListener("click", () => openNew("mkdir", S.filePath));
 $("file-name-close").addEventListener("click", closeFileName);
 $("file-name-cancel").addEventListener("click", closeFileName);
 $("file-name-ok").addEventListener("click", submitFileName);
@@ -678,6 +1040,7 @@ async function rerenderTree() {
   if (gen !== tree.gen) return;
   $("files-head").classList.toggle("hidden", !entries.length && !S.filePath);
   $("files-list").replaceChildren(frag);
+  syncSelection();
 }
 
 function renderCrumb() {
@@ -686,6 +1049,7 @@ function renderCrumb() {
   const root = document.createElement("a");
   root.textContent = S.fileScope === "shared" ? "/shared" : "/workspace";
   root.addEventListener("click", () => { S.filePath = ""; resetTree(); loadFiles(); });
+  dropTarget(root, "");
   crumb.appendChild(root);
   let acc = "";
   for (const part of S.filePath.split("/").filter(Boolean)) {
@@ -695,6 +1059,7 @@ function renderCrumb() {
     const target = acc;
     a.textContent = part;
     a.addEventListener("click", () => { S.filePath = target; resetTree(); loadFiles(); });
+    dropTarget(a, target);
     crumb.appendChild(a);
   }
 }
@@ -744,7 +1109,11 @@ $("upload-input").addEventListener("change", async () => {
 $("upload-input").addEventListener("cancel", () => { clearNextUpload = false; });
 actionButton($("btn-files-more"), "", "more", () => i18nText("更多操作"));
 bindMenu($("btn-files-more"), () => [
-  { label: i18nText("清空当前目录后上传…"), icon: "upload", danger: true, run: () => pickUpload(true),
+  // 手机上没有右键（iOS 长按也不触发），新建文本从这里进
+  { label: i18nText("新建文本文件"), icon: "file-plus", run: () => openNew("create", S.filePath) },
+  { ...pasteItem(S.filePath), hidden: !liveClip() },
+  ...sortItems(),
+  { label: i18nText("清空当前目录后上传…"), icon: "upload", danger: true, sep: true, run: () => pickUpload(true),
     tip: i18nText("先删除当前目录下的全部内容，再上传") },
 ]);
 
@@ -802,7 +1171,7 @@ function setUploadFill(frac: number) {
 }
 
 async function uploadFiles(files: File[], clearFirst = false) {
-  if (!files.length || !S.current || uploading) return;
+  if (!files.length || !S.current || busy()) return;
   uploading = true;
   const recovery = ++uploadRecovery;
   clearTimeout(recoveryTimer);
