@@ -231,7 +231,7 @@ fitVisualViewport();
  * 松手弹回。内容超出一屏时交给浏览器原生效果（shell.css 的 overscroll-behavior: contain）；
  * 起点在输入框、或在一个自己能竖向滚动的子元素里时不接管。区域列表与 shell.css 保持一致。 */
 const PULL_REGIONS = ".chat-log, .chat-hero, .tp-list, .empty, .set-content, .ext-body, .tun-body, .files-list, "
-    + ".changes-list, .changes-diff, .skills-list, .skills-detail, #mcp-content";
+    + ".changes-list, .changes-diff, .skills-list, .skills-detail, #mcp-content, .tr-log";
 /* 阻尼曲线照 iOS 原生回弹：位移 = h·(1 − 1/(d·0.55/h + 1))，h 是区域高度。拉 100px 走约 50px、
  * 拉 300px 走约 130px，越拉越沉但没有硬顶，和内容超出一屏时的原生回弹手感一致。
  * （2026-10 第一版用 110px 封顶、系数 0.6，真机上嫌拉着太重。） */

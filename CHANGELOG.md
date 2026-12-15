@@ -6,6 +6,7 @@
 
 - 文件页按资源管理器的习惯补齐：右键菜单（打开、下载、复制、剪切、粘贴、新建文件夹、新建文本文件、复制路径、重命名、移动、删除），按名称、大小、修改时间排序，Ctrl / Shift 多选，常用快捷键，拖到文件夹里移动，文件夹可单独打包下载。在电脑上复制的文件或截图可以直接 Ctrl+V 上传到当前目录。复制、移动和新建遇到同名都不会覆盖。
 - 图片预览可以用左右按钮或键盘 ← → 翻看同一文件夹里的其他图片，显示当前是第几张，并提前载入相邻的图片。
+- 终端的「记录」视图：Claude Code 的终端标签可以在黑色终端和记录之间切换（标签栏右侧的按钮，按浏览器记住，默认仍是终端）。记录显示这个终端里 Claude 说了什么、做了什么，过程收成一行，子代理可点进去看；往上翻看时页面不动，新内容只计数，点「N 条新的」才接上。底部可以直接发消息、停止（等于在终端里按一次 Esc）、回答单选问题，都作用于原来那个终端，不另起对话。看记录不连终端画面，手机和电脑可以同时看，互不顶下线。多选问题和权限确认仍在终端里操作；Shell 标签和 Codex 空间没有记录。
 
 ### Bug 修复
 
@@ -14,6 +15,7 @@
 ### 升级与兼容
 
 - 新增接口 `POST /api/sessions/{id}/files/create`、`POST /api/sessions/{id}/files/copy`，`GET /api/sessions/{id}/archive` 新增可选参数 `path`。无数据库迁移，无需更新 Agent 镜像。
+- 新增接口 `GET /api/sessions/{id}/term-record/stream`（WebSocket）、`GET /api/sessions/{id}/term-record/{conversation}/older`、`POST /api/sessions/{id}/term-record/{terminal}/input`。无数据库、配置或 Agent 镜像改动。
 
 ## v0.1.20 — 2026-11-12
 
