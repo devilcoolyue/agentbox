@@ -2348,6 +2348,8 @@ export default {
     "按标签：没有能接这类任务或风险的跑腿": "By tags: no worker takes this task type or risk",
     "额度已用完，不再委派": "Quota exhausted; no further delegation",
     "沿用上一次的跑腿接着改": "Continuing with the previous worker",
+    "无法续接上一次委派，未改派给其他跑腿": "The earlier delegation cannot be continued; not rerouted to another worker",
+    "上一次的跑腿已不可用，未改派给其他跑腿": "The previous worker is no longer available; not rerouted to another worker",
     "Jev 判断适合交给跑腿": "Jev judged it suitable for a worker",
     "Jev 判断应由主 Agent 自己做": "Jev judged the main agent should do it",
     "不当跑腿": "Not a worker",

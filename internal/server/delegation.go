@@ -157,7 +157,7 @@ func delegationTools() []map[string]any {
 				"risks":     map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": config.DelegationRisks}, "description": "Every risk that applies; an empty array if none."},
 				"access":    map[string]any{"type": "string", "enum": []string{"read", "write"}},
 				"paths":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional paths the subtask is expected to touch."},
-				"continue":  str("Optional delegation_id of a completed call in this thread. Declines if the same worker and session cannot be selected."),
+				"continue":  str("Optional delegation_id of an earlier completed or failed call in this thread; continues with the same worker and its context, e.g. to apply your review feedback or finish after a timeout. Declines if that worker or its session is no longer available."),
 			},
 			"required": []string{"task", "task_type", "risks", "access"},
 		},
@@ -492,10 +492,13 @@ func (g *delegationGrant) route(ctx context.Context, d store.Delegation, task de
 	if task.Continue != "" {
 		// An explicit continuation depends on the original worker's context.
 		// Never fall through to Jev or a fresh worker when the binding is lost.
+		// A failed call (typically a timeout) still holds that context and is the
+		// usual thing to continue; a cancelled one was stopped on purpose, and an
+		// uncertain one may still be running after a restart.
 		route.Source, route.Reason = "continue", "continuation_unavailable"
 		prev, err := s.store.SessionDelegation(g.session, task.Continue)
 		if err == nil && prev.User == g.owner.Name && prev.ThreadID == g.thread &&
-			prev.State == store.DelegationCompleted && prev.ProviderSession != "" {
+			(prev.State == store.DelegationCompleted || prev.State == store.DelegationFailed) && prev.ProviderSession != "" {
 			route.Reason = "worker_unavailable"
 			for _, w := range eligible {
 				if w.AccountID == prev.AccountID && w.Model == prev.Model && w.Agent == prev.Agent {

@@ -486,6 +486,7 @@ func TestDelegationRunsOtherCLIInHiddenWorkerWorkspace(t *testing.T) {
 func TestDelegationExplicitContinuation(t *testing.T) {
 	for _, tc := range []struct{ name, reason string }{
 		{"same worker", ""},
+		{"failed", ""},
 		{"workspace changed", ""},
 		{"unknown", "continuation_unavailable"},
 		{"other thread", "continuation_unavailable"},
@@ -529,8 +530,11 @@ func TestDelegationExplicitContinuation(t *testing.T) {
 					}
 				}
 				state := store.DelegationCompleted
-				if tc.name == "cancelled" {
+				switch tc.name {
+				case "cancelled":
 					state = store.DelegationCancelled
+				case "failed":
+					state = store.DelegationFailed
 				}
 				if _, err := f.s.store.FinishDelegation(id, state, "", nil, ""); err != nil {
 					t.Fatal(err)

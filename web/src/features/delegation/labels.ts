@@ -47,6 +47,8 @@ const REASONS: Record<string, string> = {
   "rules:no_eligible_worker": "按标签：没有能接这类任务或风险的跑腿",
   "rules:quota_exhausted": "额度已用完，不再委派",
   "continue:same_worker": "沿用上一次的跑腿接着改",
+  "continue:continuation_unavailable": "无法续接上一次委派，未改派给其他跑腿",
+  "continue:worker_unavailable": "上一次的跑腿已不可用，未改派给其他跑腿",
   "jev:worker": "Jev 判断适合交给跑腿",
   "jev:main_agent": "Jev 判断应由主 Agent 自己做",
 };
