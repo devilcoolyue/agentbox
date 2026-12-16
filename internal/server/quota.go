@@ -20,7 +20,6 @@ import (
 	"log"
 	"math"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -219,7 +218,6 @@ func (s *Server) handleUsageReport(w http.ResponseWriter, r *http.Request) {
 		User:      r.URL.Query().Get("user"),
 		SessionID: r.URL.Query().Get("session"),
 		Kind:      r.URL.Query().Get("kind"),
-		Limit:     2000,
 	}
 	// 非管理员只能看自己的。
 	if u := reqUser(r); u.Role != store.RoleAdmin {
@@ -235,77 +233,11 @@ func (s *Server) handleUsageReport(w http.ResponseWriter, r *http.Request) {
 			f.Until = ts
 		}
 	}
-	events := s.store.ListUsage(f)
-
-	// 汇总：按用户和模型各出一份，前端直接画表。duration 是回合级的，跨行
-	// 求和没有意义，这里不汇总它。
-	type bucket struct {
-		Key          string `json:"key"`
-		Turns        int    `json:"turns"`
-		Input        int64  `json:"input_tokens"`
-		Output       int64  `json:"output_tokens"`
-		CacheRead    int64  `json:"cache_read_tokens"`
-		CacheWrite   int64  `json:"cache_write_tokens"`
-		CostMicroUSD int64  `json:"cost_micro_usd"`
+	report, err := s.store.UsageReport(r.Context(), f)
+	if err != nil {
+		log.Printf("usage report: %v", err)
+		writeErr(w, http.StatusInternalServerError, "读取用量汇总失败")
+		return
 	}
-	byUser, byModel := map[string]*bucket{}, map[string]*bucket{}
-	turns := map[string]map[string]bool{}
-	var total bucket
-	add := func(m map[string]*bucket, key string, e store.UsageEvent) {
-		b := m[key]
-		if b == nil {
-			b = &bucket{Key: key}
-			m[key] = b
-		}
-		b.Input += e.InputTokens
-		b.Output += e.OutputTokens
-		b.CacheRead += e.CacheReadTokens
-		b.CacheWrite += e.CacheWriteTokens
-		b.CostMicroUSD += e.CostMicroUSD
-	}
-	for _, e := range events {
-		add(byUser, e.User, e)
-		model := e.Model
-		if model == "" {
-			model = e.Agent + "(默认模型)"
-		}
-		add(byModel, model, e)
-		total.Input += e.InputTokens
-		total.Output += e.OutputTokens
-		total.CacheRead += e.CacheReadTokens
-		total.CacheWrite += e.CacheWriteTokens
-		total.CostMicroUSD += e.CostMicroUSD
-		// 一个回合可能拆成多行（claude 按模型分行），回合数按 turn_id 去重。
-		if turns[e.User] == nil {
-			turns[e.User] = map[string]bool{}
-		}
-		if !turns[e.User][e.TurnID] {
-			turns[e.User][e.TurnID] = true
-			byUser[e.User].Turns++
-			total.Turns++
-		}
-	}
-	flat := func(m map[string]*bucket) []bucket {
-		out := make([]bucket, 0, len(m))
-		for _, b := range m {
-			out = append(out, *b)
-		}
-		// 花得多的排前面，报表第一眼就看见大头；同额按名字定序，免得每次刷新
-		// 都换位置。
-		sort.Slice(out, func(i, j int) bool {
-			if out[i].CostMicroUSD != out[j].CostMicroUSD {
-				return out[i].CostMicroUSD > out[j].CostMicroUSD
-			}
-			return out[i].Key < out[j].Key
-		})
-		return out
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"total":    total,
-		"by_user":  flat(byUser),
-		"by_model": flat(byModel),
-		"rows":     len(events),
-		// 触顶说明还有更早的数据没算进来，别把汇总当全量。
-		"truncated": len(events) == f.Limit,
-	})
+	writeJSON(w, http.StatusOK, report)
 }
