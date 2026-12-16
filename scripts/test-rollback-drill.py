@@ -5,7 +5,9 @@ Installs two real Linux release packages into an isolated temporary layout with
 each package's own deploy/release.py: activate the previous release, populate
 synthetic users/workspaces/ledger, upgrade with release.activate, then roll back
 by restoring the compatible pre-upgrade system backup to a NEW directory, carrying
-over the workspace files, and activating the previous release again.
+over the workspace files, and activating the previous release again. When the
+upgrade does not change the schema, the rollback is a plain activate of the
+previous release and everything written after the upgrade must survive it.
 
 systemctl is simulated (the binary runs as a child process) and a stub Docker
 Engine API reports no containers, so no session containers, real systemd, models,
@@ -287,7 +289,11 @@ class Drill:
         compatible = sorted(self.backups.glob(f'before-{new_v}-*.tar.gz'))
         self.check('activation created a pre-upgrade backup', len(compatible) == 1, compatible[-1].name if compatible else 'missing')
         upgraded = self.snapshot(data)
-        self.check('upgrade migrated the database', upgraded['schema'] > before['schema'], f'{before["schema"]} -> {upgraded["schema"]}')
+        same_schema = upgraded['schema'] == before['schema']
+        if same_schema:
+            self.check('upgrade kept the schema (this release has no migration)', True, f'{before["schema"]} -> {upgraded["schema"]}')
+        else:
+            self.check('upgrade migrated the database', upgraded['schema'] > before['schema'], f'{before["schema"]} -> {upgraded["schema"]}')
         alice = self.login('alice', ALICE_PASSWORD)
         listed = self.api('GET', '/api/sessions', alice)
         self.check('upgraded service lists existing workspaces', sorted(s['id'] for s in listed) == sorted(sessions))
@@ -297,6 +303,8 @@ class Drill:
         admin = self.login('boxadmin', ADMIN_PASSWORD)
         self.api('POST', '/api/users/alice/credits', admin, {'micro_usd': 2_000_000, 'ref': 'rollback-drill-after', 'note': 'synthetic'})
         users_bytes = self.tree_bytes(data / 'users')
+        if same_schema:
+            return self.rollback_same_schema(new_release, old_v, new_v, before, upgraded, sessions, after_session, users_bytes)
 
         print(f'Phase C: roll back {new_v} -> {old_v} with {new_v} release.py', flush=True)
         try:
@@ -354,6 +362,33 @@ class Drill:
                    balance == quota['quota']['balance_micro_usd'] == 5_000_000, str(balance))
         verified = json.loads(subprocess.check_output([str(self.new / 'agentbox'), 'backup-verify', str(preserved)]))
         self.check('upgraded state preserved for later inspection', verified.get('valid') is True, preserved.name)
+        return {'rollback_seconds': rollback_seconds, 'users_tree_bytes': users_bytes,
+                'workspaces_before': len(sessions), 'files_per_workspace': self.files + (1 if self.files else 0),
+                'snapshots': {'before': before, 'upgraded': upgraded, 'after_rollback': after}}
+
+    def rollback_same_schema(self, new_release, old_v, new_v, before, upgraded, sessions, after_session, users_bytes):
+        # Without a migration both releases open the same database, so going back
+        # is a plain activate and nothing written after the upgrade may be lost.
+        print(f'Phase C: roll back {new_v} -> {old_v} with {new_v} release.py (same schema {before["schema"]})', flush=True)
+        backups = set(self.backups.glob(f'before-{old_v}-*.tar.gz'))
+        rollback_started = time.monotonic()
+        self.step(f'activate {old_v} (check, stop, system backup, switch, start, health)', self.activate, new_release, old_v)
+        rollback_seconds = round(time.monotonic() - rollback_started, 3)
+        self.steps.append({'step': 'rollback total (stop -> previous release healthy)', 'seconds': rollback_seconds})
+        print(f'  rollback total: {rollback_seconds}s', flush=True)
+        made = sorted(set(self.backups.glob(f'before-{old_v}-*.tar.gz')) - backups)
+        self.check('rollback created a backup', len(made) == 1, made[-1].name if made else 'missing')
+        after = self.snapshot(self.data_dir())
+        self.check('previous release is current', (self.app / 'current').resolve().name == old_v)
+        self.check('database keeps the shared schema', after['schema'] == before['schema'], str(after['schema']))
+        alice = self.login('alice', ALICE_PASSWORD)
+        listed = sorted(s['id'] for s in self.api('GET', '/api/sessions', alice))
+        self.check('workspace created after upgrade is still listed', listed == sorted(sessions + [after_session]))
+        self.check('pre-upgrade file readable', self.read_file(alice, sessions[0], 'before.txt') == b'written before upgrade\n')
+        self.check('post-upgrade file readable', self.read_file(alice, sessions[0], 'after-upgrade.txt') == b'written after upgrade\n')
+        admin = self.login('boxadmin', ADMIN_PASSWORD)
+        balance = self.api('GET', '/api/users/alice/quota', admin)['quota']['balance_micro_usd']
+        self.check('balance keeps the post-upgrade grant', balance == 7_000_000, str(balance))
         return {'rollback_seconds': rollback_seconds, 'users_tree_bytes': users_bytes,
                 'workspaces_before': len(sessions), 'files_per_workspace': self.files + (1 if self.files else 0),
                 'snapshots': {'before': before, 'upgraded': upgraded, 'after_rollback': after}}
