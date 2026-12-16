@@ -15,7 +15,7 @@ curl -fsSL https://raw.githubusercontent.com/devilcoolyue/agentbox/main/install.
 默认安装最新正式版本。固定版本或只监听本机：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/devilcoolyue/agentbox/main/install.sh | sudo bash -s -- --version v0.1.20 --listen 127.0.0.1:8180
+curl -fsSL https://raw.githubusercontent.com/devilcoolyue/agentbox/main/install.sh | sudo bash -s -- --version v0.1.21 --listen 127.0.0.1:8180
 ```
 
 要求 Linux x86_64 / arm64、systemd 和本机 Docker Engine。Ubuntu 22.04+、Debian 12+ 自动安装缺失依赖和 Docker；其他发行版需预装 Python 3.9+、Git、curl、CA 证书、tzdata 和 Docker。服务端使用预编译包，宿主机无需 Go 或 Node。
@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/devilcoolyue/agentbox/main/install.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/devilcoolyue/agentbox/main/uninstall.sh | sudo bash -s -- --yes
-curl -fsSL https://raw.githubusercontent.com/devilcoolyue/agentbox/main/install.sh | sudo bash -s -- --version v0.1.20
+curl -fsSL https://raw.githubusercontent.com/devilcoolyue/agentbox/main/install.sh | sudo bash -s -- --version v0.1.21
 ```
 
 新安装会生成新密码，旧数据保留在备份中，不自动导入。只预览卸载计划用 `--dry-run`；确定不需要数据时加 `--purge --yes` 永久删除本次安装的配置、凭证及工作区（不删除以前的卸载备份）。没有 `--yes` 时从终端询问确认。
@@ -65,13 +65,13 @@ sudo systemctl restart agentbox
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf agentbox_v0.1.20_linux_arm64.tar.gz
+tar -xzf agentbox_v0.1.21_linux_arm64.tar.gz
 ```
 
 必须确认所选安装包校验为 `OK`。SHA-256 检查完整性，不是独立数字签名。新安装可以运行解压包中的安装器，仍会下载并验证所选版本：
 
 ```bash
-sudo bash agentbox_v0.1.20_linux_arm64/install.sh --version v0.1.20
+sudo bash agentbox_v0.1.21_linux_arm64/install.sh --version v0.1.21
 ```
 
 后续升级时，将新包解压到新的目录，使用包内工具（把路径和版本替换为实际值）：
@@ -82,6 +82,14 @@ sudo python3 /绝对路径/新版本包/deploy/release.py activate --version vX.
 ```
 
 升级会检查配置和数据库兼容性、备份、切换版本并重启服务，HTTP/WebSocket 会短暂断开；失败不会自动回滚。不要覆盖已有版本目录。工作空间镜像单独管理，服务端升级不自动更新镜像。回退也使用 `activate`，只允许兼容当前数据库的版本。
+
+### 升级至 v0.1.21
+
+本版把文件页做成桌面式的文件管理（右键菜单、排序、多选、复制剪切粘贴、从电脑粘贴上传、拖动移动、文件夹打包下载、图片左右翻看），Claude Code 的终端标签新增「记录」视图；`abox-remote` 修复了 Windows PowerShell 5.1 上随机卡住和取消无效，额度暂停后的缓存保活更省；另修复对话连接休眠后失效、工具行「预览」按钮无效和登录限速可被并发绕过，Go 升级到 1.26.12。完整分类说明见 [v0.1.21 Release](https://github.com/devilcoolyue/agentbox/releases/tag/v0.1.21)。
+
+没有数据库迁移（仍为 schema 26），也没有新增配置项；与 v0.1.20 之间升级和回退都只换程序，无需更新 Agent 镜像或 abox-link 客户端。新版 `abox-remote` 随服务端放进工作空间，已有空间重新启动后生效。
+
+请先结束当前网页任务，升级会备份并重启服务，完成后刷新页面。从 v0.1.18 或更新版本升级时可用 `--announce-minutes` 先向在线用户预告。标准 Linux/systemd 版本目录安装可使用「关于与更新 → 升级并重启」，或在 Bash 中执行下文 v0.1.15 的命令并把 `version` 改为 `v0.1.21`。
 
 ### 升级至 v0.1.20
 

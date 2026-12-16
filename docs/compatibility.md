@@ -55,6 +55,8 @@ v0.1.19 从 schema 23 迁移至 24（并行线程），`compatibility_epoch` 仍
 
 v0.1.20 从 schema 24 迁移至 26（25 登录记录与最后活跃、26 最后活跃改为全站页面），`compatibility_epoch` 仍为 1，只加表并改一个列名；v0.1.19 及更早的二进制不能直接打开新库，回退须恢复升级前兼容备份到新目录，升级后的登录记录与最后活跃不会保留。新增配置项 `max_parallel_chats`（默认 3），旧版忽略并在再次保存时丢掉。现有网页、abox-link、聊天、终端和配对接口兼容，新增 `GET /api/usage/trend`、`POST /api/me/activity` 与仅管理员可用的 `GET /api/user-activity`、`GET /api/login-events`；`chat_parallel_limit` 的提示改为不写死数量，Desktop 0.1.2 仍按通用错误显示。`self.abox-link` 需要 v0.1.20 的 abox-link，旧客户端在隧道页看到升级提示。隧道启用时服务端把 `abox-remote` 与 `remote-host` 技能放进工作空间，默认固定镜像不变，无需重建；旧镜像的 PATH 不含 `~/.local/bin`，技能会改用全路径。本次不发布新桌面包。
 
+v0.1.21 没有数据库迁移，仍为 schema 26，`compatibility_epoch` 仍为 1；与 v0.1.20 之间升级和回退都只换程序。没有新增配置项；新增文件复制 / 新建与终端「记录」接口，对话 WebSocket 新增 `ping` / `pong`（连接时声明，网页遇到旧版服务端不会探测），`GET /api/sessions/{id}/account/usage` 默认不再查询官方接口（`?refresh=1` 才查），现有接口兼容。abox-link 客户端与 v0.1.20 相同。
+
 客户端按能力发现显示扩展入口，旧服务端返回 404 或页面时进入基础模式；鉴权错误、网络故障和无效响应不会冒充基础模式。新桌面包不会自动升级服务端。
 
 v0.1.9 的 schema 10 只新增项目和终端元数据，不移动空间文件。升级前保存并验证配套备份；v0.1.8 不能直接打开已迁移数据库，回退必须恢复兼容备份到新目录，并保全升级后的文件变化。桌面本地状态另使用 schema 5，不与服务端 schema 混用。详见[数据库迁移与回退](architecture/database-migrations.md)。

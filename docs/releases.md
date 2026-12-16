@@ -8,7 +8,13 @@
 
 2026-09-28 源码公开前清理了历史中的生产域名，相关提交与标签的哈希因此改变。此前发布包的 `build.json` / `--version` 仍记录清理前构建提交，不能直接用它在新源码仓库定位；已有附件与 SHA256SUMS 未重新打包或修改。历史版本源码请按对应版本标签查阅，后续新包使用公开仓库的提交哈希。
 
-当前服务端正式版本为 [v0.1.20](https://github.com/devilcoolyue/agentbox/releases/tag/v0.1.20)；桌面安装包仍为独立的 [Desktop 0.1.2](https://github.com/devilcoolyue/agentbox/releases/tag/desktop-v0.1.2)。一键安装默认下载最新服务端正式版本；桌面测试包独立发布，不占用服务端 `releases/latest`。
+当前服务端正式版本为 [v0.1.21](https://github.com/devilcoolyue/agentbox/releases/tag/v0.1.21)；桌面安装包仍为独立的 [Desktop 0.1.2](https://github.com/devilcoolyue/agentbox/releases/tag/desktop-v0.1.2)。一键安装默认下载最新服务端正式版本；桌面测试包独立发布，不占用服务端 `releases/latest`。
+
+### v0.1.21：桌面式文件管理、终端「记录」视图
+
+文件页按电脑上文件管理器的习惯补齐了右键菜单、按名称 / 大小 / 修改时间排序、多选、复制剪切粘贴（空间文件与共享目录之间也可以）、从电脑粘贴文件或截图上传、拖动移动和文件夹打包下载，图片预览可以左右翻看。Claude Code 的终端标签新增「记录」视图：内容已下载到浏览器，往上翻看不经过网络，几台设备可以同时看、互不顶下线，也能直接发消息、停止和回答单选问题。`abox-remote` 在中文版 Windows 自带的 PowerShell 5.1 上不再随机卡住，取消任务能结束整棵进程树；五小时额度暂停后的缓存保活只续到最后一次完成的回答。另外修复了对话连接在电脑休眠后悄悄失效、Claude 工具行「预览」按钮无效，以及登录限速在并发请求下可被绕过的问题；账号额度弹窗改为默认使用响应附带的用量窗口，不再频繁触发官方接口限流；Go 升级到 1.26.12。
+
+没有数据库迁移，仍为 schema 26，与 v0.1.20 之间升级和回退都只换程序；没有新增配置项，无需更新 Agent 镜像，abox-link 客户端与 v0.1.20 相同。新增接口 `POST /api/sessions/{id}/files/create`、`POST /api/sessions/{id}/files/copy` 与 `term-record` 系列，`archive` 新增可选参数 `path`，现有接口兼容，详见[包内升级说明](../deploy/downloads/README.md#升级至-v0121)。本次发布两个 Linux 服务端包、五个平台 abox-link、`release.json` 与 `SHA256SUMS`，不发布新桌面包。
 
 ### v0.1.20：把重活交给自己的电脑、登录与活跃面板、用量趋势
 
