@@ -345,3 +345,40 @@ func TestUsageReportScopedToSelf(t *testing.T) {
 		t.Errorf("回合数 = %v，想要 2", total["turns"])
 	}
 }
+
+func TestUsageReportBeyondPageLimit(t *testing.T) {
+	s, _ := newTestServer(t)
+	events := []store.UsageEvent{{User: "alice", SessionID: "s1", TurnID: "first", Agent: "claude", InputTokens: 3, OutputTokens: 4, CacheReadTokens: 5, CacheWriteTokens: 6, CostMicroUSD: 7}}
+	for range 2000 {
+		events = append(events, store.UsageEvent{User: "alice", SessionID: "s1", TurnID: "shared", Model: "z", CostMicroUSD: 1})
+	}
+	events = append(events, store.UsageEvent{User: "bob", SessionID: "s2", TurnID: "shared", Model: "z", CostMicroUSD: 2007})
+	if err := s.store.InsertUsage(events...); err != nil {
+		t.Fatal(err)
+	}
+	get := func(role, query string) store.UsageReport {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.handleUsageReport(w, asUser(httptest.NewRequest("GET", "/api/usage?"+query, nil), "alice", role))
+		var r store.UsageReport
+		if err := json.Unmarshal(w.Body.Bytes(), &r); err != nil || w.Code != 200 {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
+		return r
+	}
+	mine := get(store.RoleUser, "user=bob")
+	want := store.UsageBucket{Turns: 2, Input: 3, Output: 4, CacheRead: 5, CacheWrite: 6, CostMicroUSD: 2007}
+	if mine.Truncated || mine.Rows != 2001 || mine.Total != want || len(mine.ByModel) != 2 || mine.ByModel[1].Key != "claude(默认模型)" || mine.ByModel[1].Turns != 0 {
+		t.Fatal(mine)
+	}
+	all := get(store.RoleAdmin, "")
+	if all.Rows != 2002 || all.Total.Turns != 3 || len(all.ByUser) != 2 || all.ByUser[0].Key != "alice" || all.ByModel[0].CostMicroUSD != 4007 {
+		t.Fatal(all)
+	}
+	if r := get(store.RoleAdmin, "session=s2&kind=chat"); r.Rows != 1 || r.Total.CostMicroUSD != 2007 {
+		t.Fatal(r)
+	}
+	if r := get(store.RoleUser, "session=s2"); r.Rows != 0 || r.ByUser == nil || r.ByModel == nil || r.Total != (store.UsageBucket{}) {
+		t.Fatal(r)
+	}
+}

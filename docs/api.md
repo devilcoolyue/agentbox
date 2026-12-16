@@ -320,7 +320,7 @@ curl --fail-with-body -sS --get "$ABOX_URL/api/usage/events" \
 
 `since` 为包含边界，`until` 为不包含边界。响应的 `rows` 受分页限制，`total` / `facets` 基于整个筛选范围，另返回 `timezone`、`scope`、`order`。普通用户的 total 和 facets 同样只在自己的数据范围内计算。
 
-`/api/usage` 是较早的汇总接口，当前最多读取 2000 条用量行进行汇总，且时间仅解析 RFC3339。需要完整筛选合计时使用 `/api/usage/events` 的 `total`；CSV 是前端根据明细生成，服务端没有单独的 CSV 路由。
+`/api/usage` 是较早的汇总接口，按用户和模型汇总全部匹配记录，时间仅解析 RFC3339。`rows` 为匹配行数，兼容字段 `truncated` 恒为 `false`。总回合数按用户分别去重后相加，模型分组的 `turns` 仍为 0。明细筛选的合计见 `/api/usage/events` 的 `total`；CSV 是前端根据明细生成，服务端没有单独的 CSV 路由。
 
 管理员开启计量并充值 10 美元（下面使用的 token 必须属于管理员）：
 
