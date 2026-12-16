@@ -482,3 +482,80 @@ func TestDelegationRunsOtherCLIInHiddenWorkerWorkspace(t *testing.T) {
 		t.Fatalf("%+v", usage)
 	}
 }
+
+func TestDelegationExplicitContinuation(t *testing.T) {
+	for _, tc := range []struct{ name, reason string }{
+		{"same worker", ""},
+		{"workspace changed", ""},
+		{"unknown", "continuation_unavailable"},
+		{"other thread", "continuation_unavailable"},
+		{"other user", "continuation_unavailable"},
+		{"no session", "continuation_unavailable"},
+		{"cancelled", "continuation_unavailable"},
+		{"model removed", "worker_unavailable"},
+		{"risk excluded", "worker_unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := newDelegationID()
+			task := map[string]any{"task": "Check the prior change", "task_type": "implement_spec", "access": "write", "continue": id}
+			if tc.name == "risk excluded" {
+				task["risks"] = []string{"billing"}
+			}
+			f := newDelegationFixture(t, task)
+			if tc.name != "unknown" {
+				d := store.Delegation{ID: id, User: f.u.Name, SessionID: f.sess.ID, ThreadID: f.thread, TurnID: "prior", Access: "write", TaskType: "implement_spec"}
+				if tc.name == "other thread" {
+					d.ThreadID = "other"
+				}
+				if tc.name == "other user" {
+					d.User = "other"
+				}
+				if _, err := f.s.store.CreateDelegation(d); err != nil {
+					t.Fatal(err)
+				}
+				worker := store.Delegation{Agent: "claude", AccountID: "main", Model: "claude-sonnet-5-5"}
+				if tc.name == "workspace changed" {
+					worker.WorkerSessionID = "former-workspace"
+				}
+				if tc.name == "model removed" {
+					worker.Model = "former-model"
+				}
+				if _, err := f.s.store.RouteDelegation(id, nil, worker, false); err != nil {
+					t.Fatal(err)
+				}
+				if tc.name != "no session" {
+					if err := f.s.store.SaveDelegationProviderSession(id, "worker-session"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				state := store.DelegationCompleted
+				if tc.name == "cancelled" {
+					state = store.DelegationCancelled
+				}
+				if _, err := f.s.store.FinishDelegation(id, state, "", nil, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if r := f.send(t, false); r.State != store.ChatCompleted {
+				t.Fatal(r.State)
+			}
+			reply, _ := f.reply.Load().(map[string]any)
+			if tc.name == "workspace changed" {
+				if reply["status"] != "failed" || f.workerCmds.Load() != 0 {
+					t.Fatalf("reply=%v workers=%d", reply, f.workerCmds.Load())
+				}
+				return
+			}
+			if tc.reason != "" {
+				if reply["status"] != "declined" || reply["reason"] != tc.reason || f.workerCmds.Load() != 0 {
+					t.Fatalf("reply=%v workers=%d", reply, f.workerCmds.Load())
+				}
+				return
+			}
+			args, _ := f.workerArgs.Load().([]string)
+			if reply["status"] != "completed" || f.workerCmds.Load() != 1 || argAfter(args, "--resume") != "worker-session" {
+				t.Fatalf("reply=%v args=%v", reply, args)
+			}
+		})
+	}
+}
