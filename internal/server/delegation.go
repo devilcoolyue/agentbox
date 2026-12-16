@@ -157,7 +157,7 @@ func delegationTools() []map[string]any {
 				"risks":     map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": config.DelegationRisks}, "description": "Every risk that applies; an empty array if none."},
 				"access":    map[string]any{"type": "string", "enum": []string{"read", "write"}},
 				"paths":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional paths the subtask is expected to touch."},
-				"continue":  str("Optional delegation_id of an earlier call; continues with the same worker and its context, e.g. to apply your review feedback."),
+				"continue":  str("Optional delegation_id of a completed call in this thread. Declines if the same worker and session cannot be selected."),
 			},
 			"required": []string{"task", "task_type", "risks", "access"},
 		},
@@ -454,8 +454,12 @@ func (g *delegationGrant) run(ctx context.Context, call *delegationCall, task de
 			return delegationResult{DelegationID: call.id, Status: "failed", Error: "could not record the routing decision"}
 		}
 		g.publish(d, true)
+		advice := "This subtask should not go to a worker. Do it yourself; do not resubmit it in other words."
+		if route.Source == "continue" {
+			advice = "The original worker context is unavailable. Check prior results before deciding whether to start a separate task."
+		}
 		return delegationResult{DelegationID: d.ID, Status: "declined", Reason: route.Reason, Route: routeSummary(route),
-			Advice: "This subtask should not go to a worker. Do it yourself; do not resubmit it in other words.", CostUSD: float64(s.store.DelegationCost(d.ID)) / 1e6}
+			Advice: advice, CostUSD: float64(s.store.DelegationCost(d.ID)) / 1e6}
 	}
 	return g.execute(ctx, call, d, route, routeJSON, worker, prev, task, started)
 }
@@ -486,14 +490,21 @@ func (g *delegationGrant) route(ctx context.Context, d store.Delegation, task de
 		return route, delegation.Worker{}, store.Delegation{}, true
 	}
 	if task.Continue != "" {
-		if prev, err := s.store.SessionDelegation(g.session, task.Continue); err == nil && prev.ProviderSession != "" {
+		// An explicit continuation depends on the original worker's context.
+		// Never fall through to Jev or a fresh worker when the binding is lost.
+		route.Source, route.Reason = "continue", "continuation_unavailable"
+		prev, err := s.store.SessionDelegation(g.session, task.Continue)
+		if err == nil && prev.User == g.owner.Name && prev.ThreadID == g.thread &&
+			prev.State == store.DelegationCompleted && prev.ProviderSession != "" {
+			route.Reason = "worker_unavailable"
 			for _, w := range eligible {
-				if w.AccountID == prev.AccountID && w.Model == prev.Model {
-					route.Source, route.Reason = "continue", "same_worker"
+				if w.AccountID == prev.AccountID && w.Model == prev.Model && w.Agent == prev.Agent {
+					route.Reason = "same_worker"
 					return route, w, prev, false
 				}
 			}
 		}
+		return route, delegation.Worker{}, store.Delegation{}, true
 	}
 	if len(eligible) == 0 {
 		route.Source, route.Reason = "rules", "no_eligible_worker"

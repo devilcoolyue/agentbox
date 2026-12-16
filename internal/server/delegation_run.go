@@ -42,8 +42,14 @@ func (g *delegationGrant) execute(ctx context.Context, call *delegationCall, d s
 	}
 	same := worker.AccountID == owner.AccountID && worker.Agent == owner.Agent
 	exec := owner
+	if prev.ID != "" && same && prev.WorkerSessionID != "" {
+		return fail(d, "worker_workspace_changed", "the original worker workspace is no longer available")
+	}
 	if !same {
 		ws, ok := s.store.WorkerSession(owner.ID, worker.AccountID)
+		if prev.ID != "" && (!ok || ws.ID != prev.WorkerSessionID) {
+			return fail(d, "worker_workspace_changed", "the original worker workspace is no longer available")
+		}
 		if !ok {
 			var err error
 			ws, err = s.workspaces().CreateWorker(ctx, owner, store.Session{ID: store.NewID(), User: owner.User, Name: "delegation worker",
@@ -79,7 +85,8 @@ func (g *delegationGrant) execute(ctx context.Context, call *delegationCall, d s
 
 	text := delegation.WorkerInput(task, prev.ID != "")
 	in := chat.Input{SessionID: exec.ID, Text: text, Model: worker.Model, Timeout: timeout, Fresh: true, Resume: prev.ProviderSession, RequireUsage: true,
-		Meter: func(e *store.UsageEvent) { e.SessionID, e.ThreadID, e.DelegationID = owner.ID, g.thread, d.ID }}
+		StrictResume: prev.ID != "",
+		Meter:        func(e *store.UsageEvent) { e.SessionID, e.ThreadID, e.DelegationID = owner.ID, g.thread, d.ID }}
 	if worker.Agent == config.AgentClaude {
 		in.Extras = agent.ChatExtras{PidFile: t.pidFile, AppendSystemPrompt: delegation.WorkerPrompt(task)}
 	} else {

@@ -59,7 +59,7 @@
 ### 3.3 路由顺序（`server/delegation.go` 的 `route`）
 
 1. 用户额度见底：`declined`（`rules:quota_exhausted`）。
-2. `continue` 指向本空间上一次委派，且那个跑腿仍在候选里：续用它的原生会话（`continue:same_worker`），不调 Jev。
+2. 指定 `continue` 时只续派当前用户在同一空间、同一线程已完成的委派。原生会话标识缺失或记录不符合条件时返回 `declined`（`continue:continuation_unavailable`）。原账号、模型和 CLI 不再符合当前候选条件时返回 `declined`（`continue:worker_unavailable`）。匹配时沿用原生会话（`continue:same_worker`）。以上情况均不调用 Jev，也不自动改派。执行时若原跑腿工作区已变更则失败，Codex app-server 续接失败时也不会新建替代线程。
 3. 候选 = 本回合冻结的名单 ∩ 当前仍获授权的账号 ∩ `delegation.enabled`；按 `can`/`avoid` 硬过滤，被排除的原因记进路由（`task_type`、`risk:<名>`、`not_tagged`）。没有候选：`declined`（`rules:no_eligible_worker`）。
 4. 本回合勾选了 Jev：问题模板 `delegation-worker-choice-v1`，候选为全部合格跑腿加固定的 `self`（主 Agent 自己做）。选 `self` → `declined`（`jev:main_agent`）；选中跑腿 → 执行（`jev:worker`，带置信度）；弃权/超时/出错 → 按规则挑选（`fallback:<原因>`）。
 5. 规则挑选（`delegation.Pick`）：经济档优先，同档取单价低（`rules:only_eligible_worker` / `rules:cheapest_eligible_worker`）。
