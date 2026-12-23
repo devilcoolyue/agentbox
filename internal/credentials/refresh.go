@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -77,23 +78,43 @@ func (s *Service) EnsureClaude(ctx context.Context, acct config.Account, force b
 	if err != nil {
 		return cred, err
 	}
-	if !force && !cred.Expiring() {
+	now := time.Now()
+	sched := s.currentClaudeSchedule(acct, cred)
+	if !force && !cred.accessExpiringAt(now.Add(credRefreshSkew).UnixMilli()) {
 		return cred, nil
 	}
 	if cred.RefreshToken == "" {
 		return cred, fmt.Errorf("凭证里没有刷新令牌，请到「系统设置 → 账号」重新登录该账号")
 	}
 
-	fresh, err := s.refreshClaudeCred(ctx, acct, cred.RefreshToken)
+	if reason := sched.reauthReason(cred, now.UnixMilli()); reason != "" {
+		return cred, claudeReauthError(reason)
+	}
+	alreadyTried := sched.lastWindowUntil > 0 && cred.RefreshTokenExpiresAt == sched.lastWindowUntil
+	shortAccessWithoutRefreshDeadline := cred.RefreshTokenExpiresAt <= 0 &&
+		cred.accessExpiringAt(now.Add(credRefreshSkew).UnixMilli())
+	if now.Before(sched.next) && (sched.backoff > 0 || alreadyTried || shortAccessWithoutRefreshDeadline) {
+		return cred, fmt.Errorf("%w (%s)", errClaudeRefreshRetryLater, sched.next.Sub(now).Round(time.Second))
+	}
+	if alreadyTried && !cred.accessExpiringAt(now.Add(serverRefreshLead).UnixMilli()) {
+		return cred, fmt.Errorf("已在刷新授权到期前尝试续期，请到「系统设置 → 账号」重新登录该账号")
+	}
+	fresh, err := s.refreshClaudeCred(ctx, acct, cred)
 	if err != nil {
+		if errors.Is(err, errClaudeInvalidGrant) {
+			s.markInvalidGrant(acct, cred)
+		} else if ctx.Err() == nil {
+			s.recordClaudeRefreshFailure(acct, sched, now)
+		}
 		return cred, err
 	}
+	s.recordClaudeRefresh(acct, cred, fresh, now)
 	s.broadcast(acct)
 	return fresh, nil
 }
 
 // refreshClaudeCred 用刷新令牌换一份新令牌并落回账号池。
-func (s *Service) refreshClaudeCred(ctx context.Context, acct config.Account, refreshToken string) (ClaudeCred, error) {
+func (s *Service) refreshClaudeCred(ctx context.Context, acct config.Account, previous ClaudeCred) (ClaudeCred, error) {
 	var out ClaudeCred
 	// 必须走账号自己的出口 IP：续期来源与后续推理请求的 IP 对不上，正是订阅
 	// 账号被判风控的典型形状（与登录换令牌同理，见 handleOAuthFinish）。
@@ -103,7 +124,7 @@ func (s *Service) refreshClaudeCred(ctx context.Context, acct config.Account, re
 	}
 	payload, _ := json.Marshal(map[string]string{
 		"grant_type":    "refresh_token",
-		"refresh_token": refreshToken,
+		"refresh_token": previous.RefreshToken,
 		"client_id":     s.clientID,
 	})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.tokenURL(), bytes.NewReader(payload))
@@ -118,15 +139,22 @@ func (s *Service) refreshClaudeCred(ctx context.Context, acct config.Account, re
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		// 多半是 invalid_grant：刷新令牌被别处用掉或已吊销，只能重新登录。
-		return out, fmt.Errorf("令牌自动续期失败 (HTTP %d)，请到「系统设置 → 账号」重新登录该账号: %s",
-			resp.StatusCode, truncate(string(raw), 200))
+		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized {
+			var oauthErr struct {
+				Error string `json:"error"`
+			}
+			if json.Unmarshal(raw, &oauthErr) == nil &&
+				strings.EqualFold(strings.TrimSpace(oauthErr.Error), "invalid_grant") {
+				return out, errClaudeInvalidGrant
+			}
+		}
+		return out, fmt.Errorf("令牌自动续期失败 (HTTP %d)", resp.StatusCode)
 	}
 	var tok OAuthTokenResponse
 	if err := json.Unmarshal(raw, &tok); err != nil || tok.AccessToken == "" {
 		return out, fmt.Errorf("令牌自动续期响应解析失败")
 	}
-	out, err = mergeClaude(filepath.Join(acct.CredentialsDir, ".credentials.json"), tok)
+	out, err = mergeClaude(filepath.Join(acct.CredentialsDir, ".credentials.json"), tok, &previous)
 	if err != nil {
 		return out, err
 	}
@@ -152,27 +180,147 @@ var (
 	serverRetryMax        = 30 * time.Minute
 )
 
-type refreshSchedule struct {
-	next    time.Time
-	backoff time.Duration
+const (
+	claudeRefreshStateFile = ".agentbox/claude-refresh.json"
+	refreshExpiredReason   = "refresh_token_expired"
+	invalidGrantReason     = "invalid_grant"
+)
+
+var (
+	errClaudeInvalidGrant      = claudeReauthError(invalidGrantReason)
+	errClaudeRefreshRetryLater = errors.New("令牌暂时无法自动续期，请稍后重试")
+)
+
+func claudeReauthError(reason string) error {
+	if reason == invalidGrantReason {
+		return fmt.Errorf("刷新授权已失效，请重新登录 (%s)", reason)
+	}
+	return fmt.Errorf("刷新令牌已过期，请重新登录 (%s)", reason)
 }
 
-// refreshAhead 在持有账号锁时调用。尚未标记的账号直接强制续一次完成迁移：
-// 之前 syncAcctCreds 已按旧规则把各会话里可能更新的链收回池子。
-func (s *Service) refreshAhead(ctx context.Context, acct config.Account) {
-	if acct.Type != config.AgentClaude || acct.CredentialsDir == "" {
+type savedClaudeRefresh struct {
+	Fingerprint     string `json:"fingerprint"`
+	InvalidGrant    bool   `json:"invalid_grant,omitempty"`
+	LastWindowUntil int64  `json:"last_window_until,omitempty"`
+}
+
+type refreshSchedule struct {
+	next            time.Time
+	backoff         time.Duration
+	fingerprint     string
+	invalidGrant    bool
+	lastWindowUntil int64
+}
+
+func (s refreshSchedule) reauthReason(cred ClaudeCred, nowMs int64) string {
+	if cred.RefreshExpired(nowMs) {
+		return refreshExpiredReason
+	}
+	if s.invalidGrant {
+		return invalidGrantReason
+	}
+	return ""
+}
+
+func readSavedClaudeRefresh(acct config.Account, fingerprint string) refreshSchedule {
+	raw, err := readPoolFile(acct, claudeRefreshStateFile)
+	var saved savedClaudeRefresh
+	if err != nil || json.Unmarshal(raw, &saved) != nil || saved.Fingerprint != fingerprint {
+		return refreshSchedule{fingerprint: fingerprint}
+	}
+	return refreshSchedule{fingerprint: fingerprint, invalidGrant: saved.InvalidGrant, lastWindowUntil: saved.LastWindowUntil}
+}
+
+func (s *Service) currentClaudeSchedule(acct config.Account, cred ClaudeCred) refreshSchedule {
+	fingerprint := cred.fingerprint()
+	if v, ok := s.refreshes.Load(acct.ID); ok {
+		sched := v.(refreshSchedule)
+		if sched.fingerprint == fingerprint {
+			return sched
+		}
+		replacement := readSavedClaudeRefresh(acct, fingerprint)
+		if !sched.invalidGrant && sched.backoff == 0 {
+			replacement.next = sched.next
+		}
+		return replacement
+	}
+	return readSavedClaudeRefresh(acct, fingerprint)
+}
+
+func (s *Service) saveClaudeSchedule(acct config.Account, sched refreshSchedule) {
+	s.refreshes.Store(acct.ID, sched)
+	if !sched.invalidGrant && sched.lastWindowUntil == 0 {
 		return
 	}
-	now := time.Now()
-	sched := refreshSchedule{}
-	if v, ok := s.refreshes.Load(acct.ID); ok {
-		sched = v.(refreshSchedule)
+	raw, _ := json.Marshal(savedClaudeRefresh{
+		Fingerprint: sched.fingerprint, InvalidGrant: sched.invalidGrant, LastWindowUntil: sched.lastWindowUntil,
+	})
+	if err := writeClaudeRefreshState(acct, raw); err != nil {
+		log.Printf("credsync %s: 无法保存续期状态: %v", acct.ID, err)
 	}
-	if now.Before(sched.next) {
+}
+
+// Keeping this under a subdirectory prevents it from being seeded to sessions.
+func writeClaudeRefreshState(acct config.Account, raw []byte) error {
+	pool, err := safefs.Open(acct.CredentialsDir)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := pool.MkdirAll(filepath.Dir(claudeRefreshStateFile), 0700); err != nil {
+		return err
+	}
+	_, err = pool.WriteFile(claudeRefreshStateFile, raw, safefs.WriteOptions{Mode: 0600})
+	return err
+}
+
+func (s *Service) markInvalidGrant(acct config.Account, cred ClaudeCred) {
+	s.saveClaudeSchedule(acct, refreshSchedule{fingerprint: cred.fingerprint(), invalidGrant: true})
+}
+
+func (s *Service) recordClaudeRefresh(acct config.Account, old, fresh ClaudeCred, now time.Time) {
+	sched := refreshSchedule{fingerprint: fresh.fingerprint(), next: now.Add(serverRefreshInterval)}
+	lead := now.Add(serverRefreshLead).UnixMilli()
+	if old.RefreshTokenExpiresAt > now.UnixMilli() && old.RefreshTokenExpiresAt <= lead &&
+		(fresh.RefreshTokenExpiresAt == old.RefreshTokenExpiresAt ||
+			(fresh.RefreshTokenExpiresAt > 0 && fresh.RefreshTokenExpiresAt <= lead)) {
+		sched.lastWindowUntil = fresh.RefreshTokenExpiresAt
+	}
+	s.saveClaudeSchedule(acct, sched)
+}
+
+func (s *Service) recordClaudeRefreshFailure(acct config.Account, sched refreshSchedule, now time.Time) time.Duration {
+	sched.backoff = min(max(sched.backoff*2, serverRetryMin), serverRetryMax)
+	sched.next = now.Add(sched.backoff)
+	s.refreshes.Store(acct.ID, sched)
+	return sched.backoff
+}
+
+// refreshAhead is run under the account lock, after credential convergence.
+// An unmarked legacy account still migrates on its first successful refresh.
+func (s *Service) refreshAhead(ctx context.Context, acct config.Account) {
+	s.refreshAheadAt(ctx, acct, time.Now())
+}
+
+func (s *Service) refreshAheadAt(ctx context.Context, acct config.Account, now time.Time) {
+	if acct.Type != config.AgentClaude || acct.CredentialsDir == "" {
 		return
 	}
 	cred, err := ReadClaude(acct)
 	if err != nil || cred.RefreshToken == "" {
+		return
+	}
+	sched := s.currentClaudeSchedule(acct, cred)
+	if reason := sched.reauthReason(cred, now.UnixMilli()); reason != "" {
+		return
+	}
+	lead := now.Add(serverRefreshLead).UnixMilli()
+	inLastWindow := cred.RefreshTokenExpiresAt > now.UnixMilli() && cred.RefreshTokenExpiresAt <= lead
+	alreadyTried := inLastWindow && sched.lastWindowUntil == cred.RefreshTokenExpiresAt
+	if alreadyTried && !cred.accessExpiringAt(lead) {
+		return
+	}
+	if now.Before(sched.next) && (!inLastWindow || alreadyTried || sched.backoff > 0) {
 		return
 	}
 	pool, err := safefs.Open(acct.CredentialsDir)
@@ -181,20 +329,23 @@ func (s *Service) refreshAhead(ctx context.Context, acct config.Account) {
 	}
 	marked := agent.ServerRefreshes(pool)
 	pool.Close()
-	if marked && !cred.expiringWithin(serverRefreshLead) {
+	if expires := cred.EffectiveExpiresAt(); marked && (expires <= 0 || expires > lead) {
 		return
 	}
-	if _, err := s.refreshClaudeCred(ctx, acct, cred.RefreshToken); err != nil {
+	fresh, err := s.refreshClaudeCred(ctx, acct, cred)
+	if errors.Is(err, errClaudeInvalidGrant) {
+		s.markInvalidGrant(acct, cred)
+		return
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return
 		}
-		sched.backoff = min(max(sched.backoff*2, serverRetryMin), serverRetryMax)
-		sched.next = now.Add(sched.backoff)
-		s.refreshes.Store(acct.ID, sched)
-		log.Printf("credsync %s: 服务端主动续期失败，%s 后重试: %v", acct.ID, sched.backoff, err)
+		backoff := s.recordClaudeRefreshFailure(acct, sched, now)
+		log.Printf("credsync %s: 服务端主动续期失败，%s 后重试: %v", acct.ID, backoff, err)
 		return
 	}
-	s.refreshes.Store(acct.ID, refreshSchedule{next: now.Add(serverRefreshInterval)})
+	s.recordClaudeRefresh(acct, cred, fresh, now)
 	s.broadcast(acct)
 }
 
@@ -203,7 +354,7 @@ func (s *Service) refreshAhead(ctx context.Context, acct config.Account) {
 // 刻意做「读旧的 → 改字段 → 写回」而不是整份重建：subscriptionType /
 // rateLimitTier / scopes 这些是登录时才拿得到的，刷新响应里不一定回，覆盖没了
 // 会被容器里的 Claude Code 当成 API 账号。同理，响应里没给的字段一律留原值。
-func mergeClaude(path string, tok OAuthTokenResponse) (ClaudeCred, error) {
+func mergeClaude(path string, tok OAuthTokenResponse, previous *ClaudeCred) (ClaudeCred, error) {
 	var out ClaudeCred
 	area, err := safefs.Open(filepath.Dir(path))
 	if err != nil {
@@ -214,6 +365,12 @@ func mergeClaude(path string, tok OAuthTokenResponse) (ClaudeCred, error) {
 	raw, _, err := readCredential(area, filepath.Base(path))
 	if err != nil && !os.IsNotExist(err) {
 		return out, err
+	}
+	if previous != nil {
+		current, decodeErr := decodeClaude(raw)
+		if err != nil || decodeErr != nil || current != *previous {
+			return out, fmt.Errorf("续期期间凭证已更新")
+		}
 	}
 	if err == nil {
 		if err := json.Unmarshal(raw, &root); err != nil {
@@ -230,6 +387,7 @@ func mergeClaude(path string, tok OAuthTokenResponse) (ClaudeCred, error) {
 
 	now := time.Now().UnixMilli()
 	cur["accessToken"] = tok.AccessToken
+	oldRefreshToken, _ := cur["refreshToken"].(string)
 	if tok.RefreshToken != "" {
 		cur["refreshToken"] = tok.RefreshToken
 	}
@@ -238,6 +396,8 @@ func mergeClaude(path string, tok OAuthTokenResponse) (ClaudeCred, error) {
 	}
 	if tok.RefreshTokenExpiresIn > 0 {
 		cur["refreshTokenExpiresAt"] = now + tok.RefreshTokenExpiresIn*1000
+	} else if tok.RefreshToken != "" && tok.RefreshToken != oldRefreshToken {
+		delete(cur, "refreshTokenExpiresAt")
 	}
 	if tok.Scope != "" {
 		cur["scopes"] = strings.Fields(tok.Scope)
@@ -258,15 +418,7 @@ func mergeClaude(path string, tok OAuthTokenResponse) (ClaudeCred, error) {
 		return out, fmt.Errorf("写入续期凭证失败: %w", err)
 	}
 
-	out.AccessToken = tok.AccessToken
-	out.RefreshToken, _ = cur["refreshToken"].(string)
-	out.SubscriptionType, _ = cur["subscriptionType"].(string)
-	if v, ok := cur["expiresAt"].(int64); ok {
-		out.ExpiresAt = v
-	} else if v, ok := cur["expiresAt"].(float64); ok {
-		out.ExpiresAt = int64(v) // 原样留用的旧值经 map 解码是 float64
-	}
-	return out, nil
+	return decodeClaude(blob)
 }
 
 // syncAcctCreds 让账号池与该账号名下所有会话 home 的轮换凭证就地收敛一次。

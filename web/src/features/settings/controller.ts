@@ -1,3 +1,4 @@
+import { claudeCredentialState } from "./claude-credential-state.js";
 import { SettingsRequests } from "./requests.js";
 import {fillDecisionSettings,decisionSettingsGroup,initDecisionSettings,refreshDecisionSettings} from "./decision.js";
 import { initSettingsMaintenance } from "./maintenance.js";
@@ -22,7 +23,7 @@ import { S, bus, emit } from "../../state.js";
 import type {
   Account, ApiKeyTest, OAuthFinish, OAuthStart, Settings, StorageQuotaSummary, User,
 } from "../../types.js";
-import { $, btnBusy as baseBusy, btnDone as baseDone, toast as baseToast, fmtTime, askConfirm, askPrompt, keepScroll } from "../../util.js";
+import { $, btnBusy as baseBusy, btnDone as baseDone, toast as baseToast, fmtTime, fmtDateTime, askConfirm, askPrompt, keepScroll } from "../../util.js";
 import { api as httpApi } from "../../api.js";
 import { refreshAll } from "../../data.js";
 import { showView } from "../../shell.js";
@@ -148,11 +149,7 @@ function acctStateSeg(a: Account): [string, string, string] {
   const via = a.base_url ? a.base_url.replace(/^https?:\/\//, "") : i18nText("官方接口");
   if (a.type === "claude") {
     if (a.auth_mode === "apikey") return ["ok", i18nText("Key 已配置"), via];
-    if (a.cred_status === "ok") {
-      return ["ok", i18nText("凭证正常"), a.expires_at ? i18nText("令牌 ") + fmtTime(a.expires_at) + i18nText(" 到期（自动续期）") : ""];
-    }
-    if (a.cred_status === "norefresh") return ["warn", i18nText("需重新登录"), i18nText("refresh token 已失效")];
-    return ["", i18nText("未登录"), i18nText("凭证目录已就绪，等待授权")];
+    return claudeCredentialState(a, i18nText, fmtTime, fmtDateTime);
   }
   if (a.auth_mode === "oauth" && a.cred_status === "ok") return ["ok", i18nText("订阅已授权"), i18nText("ChatGPT 订阅 · CLI 自动续期")];
   if (a.cred_status === "norefresh") return ["warn", i18nText("需重新授权"), i18nText("缺少刷新令牌")];
@@ -178,7 +175,7 @@ function renderSettingsAccounts() {
 function acctRow(a: Account) {
   const [stCls, , stExtra] = acctStateSeg(a);
   const row = document.createElement("div");
-  row.className = "acct-row" + (a.cred_status === "norefresh" ? " stale" : "");
+  row.className = "acct-row" + (a.cred_status === "norefresh" || a.cred_status === "reauth_required" ? " stale" : "");
 
   const idBox = document.createElement("div");
   idBox.className = "acct-id";

@@ -3,6 +3,7 @@ package credentials
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	"agentbox/internal/config"
 )
@@ -36,41 +37,63 @@ func ConfigurationPresent(a config.Account) bool {
 	return false
 }
 
+type CredentialStatus struct {
+	Status                string
+	ExpiresAt             int64
+	RefreshTokenExpiresAt int64
+	AutoRefresh           bool
+	ReauthReason          string
+}
+
 func Status(a config.Account) (status string, expiresAt int64) {
+	view := (*Service)(nil).StatusAt(a, time.Now())
+	return view.Status, view.ExpiresAt
+}
+
+// StatusAt uses the current pool file, including changes from an external login.
+// It never syncs credentials or sends provider requests.
+func (s *Service) StatusAt(a config.Account, now time.Time) CredentialStatus {
 	if a.CredentialsDir == "" {
-		return "missing", 0
+		return CredentialStatus{Status: "missing"}
 	}
 	switch a.Type {
 	case config.AgentClaude:
 		raw, err := readPoolFile(a, ".credentials.json")
 		if err != nil {
-			return "missing", 0
+			return CredentialStatus{Status: "missing"}
 		}
-		var c struct {
-			ClaudeAiOauth struct {
-				RefreshToken string `json:"refreshToken"`
-				ExpiresAt    int64  `json:"expiresAt"`
-			} `json:"claudeAiOauth"`
+		cred, err := decodeClaude(raw)
+		if err != nil {
+			return CredentialStatus{Status: "norefresh"}
 		}
-		if json.Unmarshal(raw, &c) != nil || c.ClaudeAiOauth.RefreshToken == "" {
-			return "norefresh", 0
+		var sched refreshSchedule
+		if s != nil {
+			sched = s.currentClaudeSchedule(a, cred)
+		} else {
+			sched = readSavedClaudeRefresh(a, cred.fingerprint())
 		}
-		return "ok", c.ClaudeAiOauth.ExpiresAt
+		view := CredentialStatus{Status: "norefresh", ExpiresAt: cred.ExpiresAt, RefreshTokenExpiresAt: cred.RefreshTokenExpiresAt}
+		if reason := sched.reauthReason(cred, now.UnixMilli()); reason != "" {
+			view.Status, view.ReauthReason = "reauth_required", reason
+		} else if cred.AccessToken != "" && cred.RefreshToken != "" {
+			view.Status, view.AutoRefresh = "ok", true
+		}
+		return view
 	case config.AgentCodex:
 		auth, err := readCodexAuth(a)
 		if err != nil {
-			return "missing", 0
+			return CredentialStatus{Status: "missing"}
 		}
 		if auth.APIKey != "" {
-			return "ok", 0
+			return CredentialStatus{Status: "ok"}
 		}
 		if auth.Tokens.AccessToken == "" {
-			return "missing", 0
+			return CredentialStatus{Status: "missing"}
 		}
 		if auth.Tokens.RefreshToken == "" {
-			return "norefresh", 0
+			return CredentialStatus{Status: "norefresh"}
 		}
-		return "ok", 0
+		return CredentialStatus{Status: "ok"}
 	}
-	return "missing", 0
+	return CredentialStatus{Status: "missing"}
 }

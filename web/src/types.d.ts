@@ -157,10 +157,13 @@ export interface Account {
   label: string;
   /** 正在使用该账号的会话数 */
   sessions: number;
-  /** "ok" | "norefresh" | "missing" */
+  /** "ok" | "norefresh" | "missing" | "reauth_required" */
   cred_status: string;
   /** claude access token 到期时间(ms) */
   expires_at?: number;
+  refresh_token_expires_at?: number;
+  auto_refresh?: boolean;
+  reauth_reason?: string;
   /** Claude / Codex："oauth" | "apikey" */
   auth_mode?: string;
   base_url?: string;
