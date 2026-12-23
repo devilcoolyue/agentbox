@@ -38,6 +38,8 @@ type keepaliveFixture struct {
 	mu      sync.Mutex
 	execs   []string // argv of each keepalive run
 	prompts []string
+
+	exitCode atomic.Int32
 }
 
 func newKeepaliveFixture(t *testing.T) *keepaliveFixture {
@@ -120,7 +122,7 @@ func newKeepaliveFixture(t *testing.T) *keepaliveFixture {
 			f.mu.Unlock()
 			_, _ = io.WriteString(stdcopy.NewStdWriter(conn, stdcopy.Stdout), f.output.Load().(string))
 		case strings.Contains(r.URL.Path, "/exec/") && strings.HasSuffix(r.URL.Path, "/json"):
-			_, _ = w.Write([]byte(`{"Running":false,"ExitCode":0}`))
+			writeJSON(w, http.StatusOK, map[string]any{"Running": false, "ExitCode": f.exitCode.Load()})
 		default:
 			t.Errorf("unexpected Docker request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(404)
@@ -200,6 +202,62 @@ func keepaliveRows(t *testing.T, s *Server) []store.UsageEvent {
 		out = append(out, row)
 	}
 	return out
+}
+
+func TestKeepCacheAfterCLIResultWithUsage(t *testing.T) {
+	const resultText = "synthetic private CLI text"
+	for _, tc := range []struct {
+		name        string
+		exitCode    int32
+		resultError bool
+		cold        bool
+		wantAgain   bool
+	}{
+		{name: "nonzero exit", exitCode: 1},
+		{name: "error result", resultError: true},
+		{name: "cold read and CLI failure", exitCode: 1, resultError: true, cold: true},
+		{name: "successful hit", wantAgain: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newKeepaliveFixture(t)
+			f.exitCode.Store(tc.exitCode)
+			output := keepaliveWarm
+			wantRead, wantWrite := int64(46000), int64(80)
+			if tc.resultError {
+				output = strings.Replace(output, `"subtype":"success","is_error":false`,
+					`"subtype":"error_during_execution","is_error":true,"result":"`+resultText+`"`, 1)
+			}
+			if tc.cold {
+				wantRead, wantWrite = 0, 46080
+				output = strings.Replace(output, `"cache_read_input_tokens":46000,"cache_creation_input_tokens":80`,
+					`"cache_read_input_tokens":0,"cache_creation_input_tokens":46080`, 1)
+				output = strings.Replace(output, `"ephemeral_1h_input_tokens":80`, `"ephemeral_1h_input_tokens":46080`, 1)
+			}
+			f.output.Store(output)
+			cache, again, err := f.s.keepCache(f.sess.ID, f.plan())
+			if cache.Prompt != 46082 || int64(cache.Read) != wantRead || again != tc.wantAgain {
+				t.Fatalf("cache=%+v again=%v err=%v", cache, again, err)
+			}
+			if tc.wantAgain {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if !errors.Is(err, errKeepaliveStopped) {
+				t.Fatalf("expected keepalive to stop, got %v", err)
+			}
+			if tc.resultError && (!strings.Contains(err.Error(), "result error_during_execution, is_error true") ||
+				strings.Contains(err.Error(), resultText)) {
+				t.Fatalf("unexpected CLI diagnostic: %v", err)
+			}
+			rows := keepaliveRows(t, f.s)
+			if len(rows) != 1 || rows[0].CacheReadTokens != wantRead || rows[0].CacheWriteTokens != wantWrite || f.runs() != 1 {
+				t.Fatalf("expected a single settled request: rows=%+v runs=%d", rows, f.runs())
+			}
+			if q, _ := f.s.store.GetQuota("alice"); q.BalanceMicroUSD != 1000000-rows[0].CostMicroUSD {
+				t.Fatalf("request must be charged once: %+v", q)
+			}
+		})
+	}
 }
 
 func TestKeepCacheReadsTheCacheWithoutSavingAndChargesIt(t *testing.T) {
