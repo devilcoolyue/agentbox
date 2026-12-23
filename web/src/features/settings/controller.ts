@@ -49,8 +49,11 @@ for (const h of document.querySelectorAll<HTMLElement>("h3[data-agent]")) {
   h.classList.add("agent-h3", "agent-" + agentKey(h.dataset.agent!));
   h.prepend(agentIcon(h.dataset.agent!, 15));
 }
+for (const b of document.querySelectorAll<HTMLElement>("#acct-tabs [data-tab]")) b.prepend(agentIcon(b.dataset.tab!, 14));
 
 export const SET_SECS = ["accounts", "proxies", "container", "models", "decision", "interface", "icons", "security", "logins", "announce", "monitor", "about"];
+/** 账号池里的标签页，与 Account.type 同值。 */
+export const ACCT_TABS = ["claude", "codex"];
 /** 模型管理里的标签页；价格（原「价目表」分区）是其中之一。 */
 export const MODEL_TABS = ["accounts", "pricing", "system"];
 
@@ -160,11 +163,32 @@ function acctStateSeg(a: Account): [string, string, string] {
   return ["", i18nText("未认证"), i18nText("选择订阅授权或 API Key")];
 }
 
+/** 当前标签页：没手动选过时，只有 Codex 账号就停在 Codex，免得一进来是空列表。 */
+function acctTab() {
+  if (S.acctTab) return S.acctTab;
+  return S.accounts.length && S.accounts.every((a) => agentKey(a.type) === "codex") ? "codex" : "claude";
+}
+
+function setAcctTab(tab: string) {
+  S.acctTab = tab;
+  emit("navigation-changed");
+  renderSettingsAccounts();
+}
+
 function renderSettingsAccounts() {
   if(!scope.current()||role!=="admin")return;
   $("set-acct-count").textContent = String(S.accounts.length);
   const box = $("acct-list-box");
   box.replaceChildren();
+  const tab = acctTab();
+  $("acct-tabs").classList.toggle("hidden", !S.accounts.length);
+  for (const b of document.querySelectorAll<HTMLElement>("#acct-tabs [data-tab]")) {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", String(on));
+    b.querySelector(".count")!.textContent = String(S.accounts.filter((a) => agentKey(a.type) === b.dataset.tab).length);
+  }
+  box.setAttribute("aria-labelledby", "acct-tab-" + tab);
   if (!S.accounts.length) {
     const p = document.createElement("p");
     p.className = "acct-empty";
@@ -172,7 +196,14 @@ function renderSettingsAccounts() {
     box.appendChild(p);
     return;
   }
-  for (const a of S.accounts) box.appendChild(acctRow(a));
+  const shown = S.accounts.filter((a) => agentKey(a.type) === tab);
+  if (!shown.length) {
+    const p = document.createElement("p");
+    p.className = "acct-empty";
+    setTextRender(p, () => i18nText("还没有 {p0} 账号。点击右上角「添加账号」添加。", { p0: tab === "codex" ? "Codex" : "Claude" }));
+    box.appendChild(p);
+  }
+  for (const a of shown) box.appendChild(acctRow(a));
 }
 
 function acctRow(a: Account) {
@@ -400,6 +431,7 @@ async function ensureAuthAccount(): Promise<Account> {
     label: $<HTMLInputElement>("acct-label").value.trim(), env,
     proxy_id: createPicker?.get() || "", access: {mode, ...(mode === "users" ? {users} : {})},
   })});
+  setAcctTab(agentKey(authAcct.type)); // 新账号所在的标签页，关掉弹窗就能看到它
   $("acct-created").classList.remove("hidden");
   updateAuthType();
   void refreshAll().catch(e => toast((e as Error).message, true));
@@ -936,11 +968,17 @@ $("mdl-tabs").addEventListener("click", (e) => {
   const tab = (e.target as Element).closest<HTMLElement>("[data-tab]")?.dataset.tab;
   if (tab && tab !== S.modelTab && scope.current()) setModelTab(tab);
 }, { signal: lifetime.signal });
+$("acct-tabs").addEventListener("click", (e) => {
+  const tab = (e.target as Element).closest<HTMLElement>("[data-tab]")?.dataset.tab;
+  if (tab && tab !== acctTab() && scope.current()) setAcctTab(tab);
+}, { signal: lifetime.signal });
 $("btn-acct-add").addEventListener("click", () => {
   if (authBusy) return;
   authAcct = null;
   authCreating = true;
   $<HTMLFormElement>("acct-form").reset();
+  // 在哪个标签页点的添加，就先选中哪种类型
+  document.querySelector<HTMLInputElement>(`#acct-form input[name="atype"][value="${acctTab()}"]`)!.checked = true;
   $<HTMLFieldSetElement>("acct-fields").disabled = false;
   $("acct-form").classList.remove("hidden");
   $("acct-created").classList.add("hidden");

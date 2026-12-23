@@ -819,7 +819,11 @@
                 </div>
                 <button id="btn-acct-add" class="btn btn-primary btn-sm" data-icon="plus" data-i18n-text="[&quot;添加账号&quot;]">添加账号</button>
               </div>
-              <div id="acct-list-box" class="acct-list"></div>
+              <div id="acct-tabs" class="scope-switch acct-tabs hidden" role="tablist" aria-label="账号类型" data-i18n-attrs="{&quot;aria-label&quot;:&quot;账号类型&quot;}">
+                <button type="button" id="acct-tab-claude" class="scope-btn active" role="tab" aria-selected="true" aria-controls="acct-list-box" data-tab="claude">Claude <span class="count">0</span></button>
+                <button type="button" id="acct-tab-codex" class="scope-btn" role="tab" aria-selected="false" aria-controls="acct-list-box" data-tab="codex">Codex <span class="count">0</span></button>
+              </div>
+              <div id="acct-list-box" class="acct-list" role="tabpanel" aria-labelledby="acct-tab-claude"></div>
             </section>
 
             <!-- IP 代理 -->

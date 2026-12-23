@@ -36,6 +36,7 @@ export const S = {
     current: null,
     view: "work",
     sec: "accounts",
+    acctTab: "",
     modelTab: "accounts",
     gitSec: "guide",
     extSel: "",

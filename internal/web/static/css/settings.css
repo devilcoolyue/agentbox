@@ -115,6 +115,12 @@
 .tag.restart { color: var(--warn); border-color: var(--warn-line); }
 .tag.live { color: var(--green); border-color: var(--green-line); }
 
+/* 账号池：Claude / Codex 两个标签页，计数是该类型的账号数 */
+.acct-tabs { align-self: flex-start; }
+.acct-tabs .scope-btn { display: inline-flex; align-items: center; gap: 6px; }
+.acct-tabs .count { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.acct-tabs .scope-btn.active .count { color: inherit; }
+
 /* 账号池列表 */
 .acct-list { display: flex; flex-direction: column; gap: 10px; }
 .acct-row {

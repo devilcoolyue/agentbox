@@ -959,6 +959,26 @@ export async function smoke(page) {
    await page.locator('#dlg-acct-models').waitFor({state:'hidden'});
   }
   assert.equal(accountCreates,3);assert.equal(keyWrites,2);assert.equal(modelDiscoveries,3);
+  // Accounts are split by type: a new account opens its own tab, and the tab has an address.
+  const acctTabs=()=>page.locator('#acct-tabs [role=tab]').evaluateAll(tabs=>tabs.map(t=>[t.dataset.tab,t.getAttribute('aria-selected'),Number(t.querySelector('.count').textContent)]));
+  const shownTypes=()=>page.locator('.acct-row .acct-type').evaluateAll(tags=>[...new Set(tags.map(t=>t.textContent))]);
+  const perType=type=>accounts.filter(a=>a.type===type).length;
+  await page.locator('.acct-row').filter({hasText:'codex-key-fixture'}).waitFor();
+  assert.deepEqual(await acctTabs(),[['claude','false',perType('claude')],['codex','true',perType('codex')]]);
+  assert.deepEqual(await shownTypes(),['Codex']);
+  assert.equal(await page.locator('.acct-row').count(),perType('codex'));
+  await page.locator('#acct-tab-claude').click();
+  await page.locator('.acct-row').filter({hasText:'claude-key-fixture'}).waitFor();
+  assert.deepEqual(await shownTypes(),['Claude']);
+  assert.equal(await page.locator('.acct-row').count(),perType('claude'));
+  await page.waitForFunction(()=>location.hash==='#/settings/accounts/claude');
+  await page.goBack();
+  await page.locator('.acct-row').filter({hasText:'codex-key-fixture'}).waitFor();
+  assert.equal(new URL(page.url()).hash,'#/settings/accounts/codex');
+  // Adding from a tab starts with that type.
+  await page.locator('#btn-acct-add').click();
+  assert.equal(await page.locator('#acct-form input[name="atype"]:checked').inputValue(),'codex');
+  await page.locator('#auth-close').click();
   const acctRow = page.locator('.acct-row').filter({hasText:'codex-key-fixture'});
   // Secondary account actions live in the row menu; delete stays last.
   await acctRow.locator('.more-btn').click();

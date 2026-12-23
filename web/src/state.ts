@@ -67,6 +67,8 @@ export interface AppState {
   view: View;
   /** 设置页当前分区 */
   sec: string;
+  /** 账号池里手动选过的标签页：claude / codex；"" = 按现有账号决定 */
+  acctTab: string;
   /** 模型管理分区里的标签页：accounts / pricing / system */
   modelTab: string;
   gitSec: string;
@@ -119,6 +121,7 @@ export const S: AppState = {
   current: null,
   view: "work",
   sec: "accounts",
+  acctTab: "",
   modelTab: "accounts",
   gitSec: "guide",
   extSel: "",

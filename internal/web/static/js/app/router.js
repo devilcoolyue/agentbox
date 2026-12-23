@@ -1,7 +1,7 @@
 import { t as i18nText } from "../i18n.js";
 import { S, bus, emit } from "../state.js";
 import { openHome, openSession } from "../sessions.js";
-import { MODEL_TABS, SET_SECS } from "../settings.js";
+import { ACCT_TABS, MODEL_TABS, SET_SECS } from "../settings.js";
 import { toast } from "../util.js";
 const GIT_SECS = ["guide", "profile", "connections"];
 const TABS = ["chat", "term", "files", "changes", "skills", "mcp", "browser"];
@@ -10,8 +10,10 @@ function currentHash() {
         return `#/git/${S.gitSec}`;
     if (S.view === "extensions")
         return S.extSel ? `#/extensions/${encodeURIComponent(S.extSel)}` : "#/extensions";
-    if (S.view === "settings")
-        return S.sec === "models" && S.modelTab !== "accounts" ? `#/settings/models/${S.modelTab}` : `#/settings/${S.sec}`;
+    if (S.view === "settings") {
+        const tab = S.sec === "accounts" ? S.acctTab : S.sec === "models" && S.modelTab !== "accounts" ? S.modelTab : "";
+        return `#/settings/${S.sec}${tab && "/" + tab}`;
+    }
     if (S.view !== "work")
         return `#/${S.view}`;
     return S.current ? `#/sessions/${encodeURIComponent(S.current.id)}/${S.tab}` : "#/";
@@ -54,6 +56,8 @@ export function initRouter() {
                 const pricing = id === "pricing";
                 S.sec = S.role !== "admin" ? "interface" : pricing ? "models" : SET_SECS.includes(id) ? id : "accounts";
                 S.modelTab = pricing ? "pricing" : S.sec === "models" && MODEL_TABS.includes(tab) ? tab : "accounts";
+                if (S.sec === "accounts")
+                    S.acctTab = ACCT_TABS.includes(tab) ? tab : "";
                 emit("open-settings");
             }
             else if (page === "sessions" && id && parts.length <= 3) {

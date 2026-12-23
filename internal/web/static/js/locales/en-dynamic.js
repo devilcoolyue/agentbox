@@ -1344,6 +1344,7 @@ export default {
     "缺少刷新令牌": "Missing refresh token",
     "未认证": "Not authenticated",
     "选择订阅授权或 API Key": "Select subscription authorization or API Key",
+    "还没有 {p0} 账号。点击右上角「添加账号」添加。": "No {p0} accounts yet. Click \"Add account\" in the upper right corner to add one.",
     "账号池为空。点击右上角「添加账号」创建第一个账号。": "The account pool is empty. Click \"Add Account\" in the upper right corner to create your first account.",
     " 个工作空间在用": " workspaces using this account",
     "暂无工作空间使用": "No workspaces use this account",

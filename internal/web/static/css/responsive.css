@@ -104,6 +104,7 @@
   .section-help[open] > p { padding: 4px 0 8px; line-height: 1.6; }
   .sec-intro .sec-actions { justify-content: flex-end; gap: 4px; margin-left: auto; }
   .set-section { gap: 12px; }
+  .acct-tabs { margin-top: -4px; } /* 与上一行工具条贴近，把首屏让给账号列表 */
   .acct-row { padding: 12px; gap: 8px; }
   .acct-id { gap: 8px; flex-wrap: wrap; }
   .acct-slug { font-size: 11px; }
