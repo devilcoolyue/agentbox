@@ -95,6 +95,25 @@ func TestUnpricedAndProviderSourcesArePersisted(t *testing.T) {
 		t.Fatal("incorrect source")
 	}
 }
+func TestNamedThirdPartyCodexUsagePricingSource(t *testing.T) {
+	s, _ := newTestServer(t)
+	s.cfg.Pricing = map[string]config.ModelPrice{
+		"codex":       {TokenRates: config.TokenRates{Input: 2}},
+		"vendor/free": {},
+	}
+	for _, tc := range []struct{ model, source string }{
+		{"vendor/free", "table"},
+		{"vendor/custom-model", "unpriced"},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			event := s.Price(store.UsageEvent{Agent: "codex", Model: tc.model, InputTokens: 10})
+			if event.Price.Source != tc.source || event.CostMicroUSD != 0 {
+				t.Fatal(event)
+			}
+		})
+	}
+}
+
 func TestFlushUsesOneTransactionAndDoesNotDoubleCharge(t *testing.T) {
 	s, _ := newTestServer(t)
 	s.cfg.Pricing = map[string]config.ModelPrice{"codex": {TokenRates: config.TokenRates{Input: 1}}}

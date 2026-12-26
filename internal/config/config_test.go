@@ -56,6 +56,40 @@ func TestPriceLookupOrder(t *testing.T) {
 	}
 }
 
+func TestLookupPriceCodexFallback(t *testing.T) {
+	prices := map[string]ModelPrice{
+		"codex":         {TokenRates: TokenRates{Input: 5}},
+		"claude":        {TokenRates: TokenRates{Input: 6}},
+		"deepseek-chat": {TokenRates: TokenRates{Input: 2}},
+		"glm-flash":     {},
+	}
+	for _, tc := range []struct {
+		agent, model, key string
+	}{
+		{"codex", "", "codex"},
+		{"codex", "gpt-5.5-codex", "codex"},
+		{"codex", "chatgpt-4o-latest", "codex"},
+		{"codex", "codex-mini-latest", "codex"},
+		{"codex", " CHATGPT-4o-Latest ", "codex"},
+		{"codex", "gptvendor/foo", ""},
+		{"codex", "o11-mini", ""},
+		{"codex", "o1", "codex"},
+		{"codex", "o3-mini", "codex"},
+		{"codex", "o4-mini", "codex"},
+		{"codex", "o3vendor", ""},
+		{"codex", "qwen-coder", ""},
+		{"codex", "vendor/custom-model", ""},
+		{"codex", "glm-flash", "glm-flash"},
+		{"codex", "deepseek-chat-20260601", "deepseek-chat"},
+		{"claude", "vendor/custom-model", "claude"},
+	} {
+		p, key, ok := LookupPrice(prices, tc.agent, tc.model)
+		if key != tc.key || ok != (tc.key != "") || p.Input != prices[tc.key].Input {
+			t.Errorf("LookupPrice(%q, %q) = %+v, %q, %t; want key %q", tc.agent, tc.model, p, key, ok, tc.key)
+		}
+	}
+}
+
 // 长上下文是「过线整轮翻倍」，不是对超出部分加价；没配长档的模型永远用同一套价。
 func TestRatesTierSelection(t *testing.T) {
 	c := writeConfig(t, minimalConfig)
