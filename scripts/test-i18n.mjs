@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createI18n, normalizeLanguage, detectLanguage, interpolate } from '../internal/web/static/js/i18n/core.js';
+import { claudeCredentialState } from '../internal/web/static/js/features/settings/claude-credential-state.js';
 import enStatic from '../internal/web/static/js/locales/en-static.js';
 import twStatic from '../internal/web/static/js/locales/zh-TW-static.js';
 import enDynamic from '../internal/web/static/js/locales/en-dynamic.js';
@@ -85,4 +86,51 @@ test('standalone panel core is exactly the generated shared core', async () => {
     readFile(new URL('../internal/linkapp/static/i18n-core.js',import.meta.url),'utf8'),
   ]);
   assert.equal(panel,web);
+});
+
+test('Claude OAuth settings render refresh expiry and reauthorization from embedded JS', () => {
+  const parse = time => Date.parse('2026-06-01T' + time + 'Z');
+  const account = {
+    cred_status: 'ok', auto_refresh: true, expires_at: parse('12:42:00'),
+    refresh_token_expires_at: parse('12:00:00'),
+  };
+  const locale = createI18n({ catalogs: { en: enDynamic, 'zh-TW': twDynamic },
+    storage: null, systemLanguages: () => ['zh-CN'] });
+  const fmt = ms => new Date(ms).toISOString().slice(0,19).replace('T',' ');
+  const draw = (a, time) => claudeCredentialState(a, (text, vars) => locale.t(text, vars), fmt, fmt, parse(time));
+  assert.deepEqual(draw(account, '11:59:59'), [
+    'warn', '刷新授权即将到期', '刷新授权将于 2026-06-01 12:00:00 到期，届时需重新登录',
+  ]);
+  for (const clock of ['12:00:00', '12:05:00', '12:45:00']) {
+    assert.deepEqual(draw({ ...account, cred_status: 'reauth_required', auto_refresh: false,
+      reauth_reason: 'refresh_token_expired' }, clock), [
+      'warn', '刷新令牌已过期，请重新登录', '刷新令牌到期时间：2026-06-01 12:00:00',
+    ]);
+    assert.deepEqual(draw(account, clock), [
+      'warn', '刷新令牌已过期，请重新登录', '刷新令牌到期时间：2026-06-01 12:00:00',
+    ]);
+  }
+  const invalid = { ...account, cred_status: 'reauth_required', auto_refresh: false, reauth_reason: 'invalid_grant' };
+  assert.deepEqual(draw(invalid, '11:35:00'), [
+    'warn', '刷新授权已失效，请重新登录', '刷新授权已失效（invalid_grant）',
+  ]);
+  locale.setLanguage('en');
+  assert.deepEqual(draw(invalid, '11:35:00'), [
+    'warn', 'Refresh authorization invalid. Sign in again.', 'Refresh authorization is invalid (invalid_grant)',
+  ]);
+  assert.deepEqual(draw(account, '11:35:00'), [
+    'warn', 'Refresh authorization expires soon',
+    'Refresh authorization expires at 2026-06-01 12:00:00. Sign in again at that time.',
+  ]);
+  locale.setLanguage('zh-TW');
+  assert.deepEqual(draw(invalid, '11:35:00'), [
+    'warn', '更新授權已失效，請重新登入', '更新授權已失效（invalid_grant）',
+  ]);
+  assert.deepEqual(draw(account, '12:05:00'), [
+    'warn', '更新權杖已過期，請重新登入', '更新權杖到期時間：2026-06-01 12:00:00',
+  ]);
+  locale.setLanguage('zh-CN');
+  const { refresh_token_expires_at, ...legacy } = account;
+  assert.deepEqual(draw(legacy, '12:05:00'), ['ok', '凭证正常', '令牌 2026-06-01 12:42:00 到期（自动续期）']);
+  locale.dispose();
 });

@@ -19,7 +19,7 @@ func TestMergeClaudeCredKeepsUnknownFields(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := mergeClaude(path, OAuthTokenResponse{AccessToken: "new", ExpiresIn: 3600})
+	got, err := mergeClaude(path, OAuthTokenResponse{AccessToken: "new", ExpiresIn: 3600}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -838,29 +838,38 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 }
 
 type acctView struct {
-	ModelReasoning map[string]config.ReasoningCapability `json:"model_reasoning,omitempty"`
-	Models         []config.ModelOption                  `json:"models,omitempty"`
-	DefaultModel   string                                `json:"default_model,omitempty"`
-	Access         *config.AccountAccess                 `json:"access,omitempty"`
-	ID             string                                `json:"id"`
-	Type           string                                `json:"type"`
-	Label          string                                `json:"label"`
-	Sessions       int                                   `json:"sessions"`
-	CredStatus     string                                `json:"cred_status"`          // ok | norefresh | missing
-	ExpiresAt      int64                                 `json:"expires_at,omitempty"` // claude access token 到期(ms)
-	AuthMode       string                                `json:"auth_mode,omitempty"`  // oauth | apikey
-	BaseURL        string                                `json:"base_url,omitempty"`   // 中转站地址（codex 读 config.toml，claude 读 env）
-	WireAPI        string                                `json:"wire_api,omitempty"`   // codex：responses | chat
-	Env            map[string]string                     `json:"env,omitempty"`
-	ProxyID        string                                `json:"proxy_id,omitempty"` // 绑定的出口 IP 代理
-	ProxyLabel     string                                `json:"proxy_label,omitempty"`
+	ModelReasoning        map[string]config.ReasoningCapability `json:"model_reasoning,omitempty"`
+	Models                []config.ModelOption                  `json:"models,omitempty"`
+	DefaultModel          string                                `json:"default_model,omitempty"`
+	Access                *config.AccountAccess                 `json:"access,omitempty"`
+	ID                    string                                `json:"id"`
+	Type                  string                                `json:"type"`
+	Label                 string                                `json:"label"`
+	Sessions              int                                   `json:"sessions"`
+	CredStatus            string                                `json:"cred_status"`
+	ExpiresAt             int64                                 `json:"expires_at,omitempty"`
+	RefreshTokenExpiresAt int64                                 `json:"refresh_token_expires_at,omitempty"`
+	AutoRefresh           bool                                  `json:"auto_refresh"`
+	ReauthReason          string                                `json:"reauth_reason,omitempty"`
+	AuthMode              string                                `json:"auth_mode,omitempty"`
+	BaseURL               string                                `json:"base_url,omitempty"` // 中转站地址（codex 读 config.toml，claude 读 env）
+	WireAPI               string                                `json:"wire_api,omitempty"` // codex：responses | chat
+	Env                   map[string]string                     `json:"env,omitempty"`
+	ProxyID               string                                `json:"proxy_id,omitempty"` // 绑定的出口 IP 代理
+	ProxyLabel            string                                `json:"proxy_label,omitempty"`
 }
 
 func (s *Server) accountView(a config.Account, sessions int) acctView {
-	st, exp := credentials.Status(a)
+	return s.accountViewAt(a, sessions, time.Now())
+}
+
+func (s *Server) accountViewAt(a config.Account, sessions int, now time.Time) acctView {
+	status := s.credentialService().StatusAt(a, now)
 	v := acctView{
 		ID: a.ID, Type: a.Type, Label: a.Label, Sessions: sessions,
-		CredStatus: st, ExpiresAt: exp, Env: a.Env, ProxyID: a.ProxyID, Access: a.Access, ModelReasoning: a.ModelReasoning,
+		CredStatus: status.Status, ExpiresAt: status.ExpiresAt, RefreshTokenExpiresAt: status.RefreshTokenExpiresAt,
+		AutoRefresh: status.AutoRefresh, ReauthReason: status.ReauthReason,
+		Env: a.Env, ProxyID: a.ProxyID, Access: a.Access, ModelReasoning: a.ModelReasoning,
 		Models: a.Models, DefaultModel: a.DefaultModel,
 	}
 	if p, bound := s.cfg.AccountProxy(a.ID); bound {
@@ -877,6 +886,7 @@ func (s *Server) accountView(a config.Account, sessions int) acctView {
 		if base, token := claudeRelay(a); token != "" {
 			v.AuthMode, v.BaseURL = "apikey", base
 			v.CredStatus, v.ExpiresAt = "ok", 0
+			v.RefreshTokenExpiresAt, v.AutoRefresh, v.ReauthReason = 0, false, ""
 		} else {
 			v.AuthMode = "oauth"
 		}
@@ -928,6 +938,10 @@ func (s *Server) accountSessionCounts() map[string]int {
 }
 
 func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
+	s.handleAccountsAt(w, r, time.Now())
+}
+
+func (s *Server) handleAccountsAt(w http.ResponseWriter, r *http.Request, now time.Time) {
 	isAdmin := reqUser(r).Role == store.RoleAdmin
 	counts := map[string]int{}
 	if isAdmin {
@@ -943,7 +957,7 @@ func (s *Server) handleAccounts(w http.ResponseWriter, r *http.Request) {
 		if !a.CanUse(reqUser(r).Name, isAdmin) {
 			continue
 		}
-		v := s.accountView(a, counts[a.ID])
+		v := s.accountViewAt(a, counts[a.ID], now)
 		if !isAdmin {
 			// 普通用户建会话只需要账号列表本身，env/base_url 里可能有密钥，
 			// 出口 IP 也属于运维信息，一并摘掉。
