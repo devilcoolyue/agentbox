@@ -638,6 +638,9 @@ func (s *Server) keepCache(id string, plan keepalivePlan) (usage.PromptCache, bo
 	case cache.Prompt == 0:
 		// Nothing was sent: say what the CLI answered instead.
 		return cache, false, errors.Join(fmt.Errorf("%w: the CLI sent no request (%d output lines; %s)", errKeepaliveStopped, lines, result), runErr)
+	case runErr != nil || result.isError:
+		// Usage can arrive before the CLI reports that the request failed.
+		return cache, false, errors.Join(fmt.Errorf("%w: keepalive CLI failed (%s)", errKeepaliveStopped, result.summary()), runErr)
 	case cache.TTL == "5m" || cache.Read*2 < cache.Prompt:
 		return cache, false, errors.Join(errKeepaliveCold, runErr)
 	}
@@ -646,7 +649,7 @@ func (s *Server) keepCache(id string, plan keepalivePlan) (usage.PromptCache, bo
 		key = terminalSlot(id, plan.cwd)
 	}
 	log.Printf("cache keepalive %s: read %d of %d prompt tokens from cache", key, cache.Read, cache.Prompt)
-	return cache, true, runErr
+	return cache, true, nil
 }
 
 // keepaliveResult keeps the CLI's final result of a keepalive for the log: its
@@ -674,11 +677,18 @@ func (r *keepaliveResult) observe(line []byte) {
 	r.seen, r.subtype, r.isError, r.text = true, ev.Subtype, ev.IsError, truncRunes(ev.Result, 200)
 }
 
-func (r keepaliveResult) String() string {
+func (r keepaliveResult) summary() string {
 	if !r.seen {
 		return "no result"
 	}
-	return fmt.Sprintf("result %s, is_error %v: %q", r.subtype, r.isError, r.text)
+	return fmt.Sprintf("result %s, is_error %v", r.subtype, r.isError)
+}
+
+func (r keepaliveResult) String() string {
+	if !r.seen {
+		return r.summary()
+	}
+	return fmt.Sprintf("%s: %q", r.summary(), r.text)
 }
 
 // chatTurnRunning reports whether the thread runs a turn; with no thread,
