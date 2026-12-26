@@ -24,6 +24,9 @@ func TestModelsDevConvertsCacheTTLAndExplicitContextTier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.HasPrefix(c.Version, "models.dev-v2-") {
+		t.Fatalf("unexpected conversion version: %s", c.Version)
+	}
 	if len(c.Entries) != 2 || len(c.Issues) != 0 {
 		t.Fatal(c)
 	}
@@ -121,5 +124,42 @@ func TestModelsDevFetchCacheRestartAndFailedUpdate(t *testing.T) {
 	}
 	if switched := s.Snapshot("https://example.invalid/catalog.json"); !switched.Bundled || switched.Catalog.Source == "models.dev" {
 		t.Fatal("source switch reused third-party candidate")
+	}
+}
+
+func TestModelsDevTextPricingWithAudioInputCost(t *testing.T) {
+	for _, location := range []struct{ name, prefix string }{
+		{"standard", `"input":2,"output":10`},
+		{"explicit tier", `"tiers":[{"input":4`},
+		{"legacy tier", `"context_over_200k":{"input":4`},
+	} {
+		t.Run(location.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				value string
+				valid bool
+			}{{"0", true}, {"1.25", true}, {"null", false}, {"-1", false}, {`"1"`, false}} {
+				t.Run(tc.value, func(t *testing.T) {
+					raw := strings.Replace(devFixture, location.prefix, location.prefix+`,"input_audio":`+tc.value, 1)
+					c, err := ParseModelsDev([]byte(raw), time.Now())
+					if err != nil {
+						t.Fatal(err)
+					}
+					gpt, ok := c.Entries["gpt-5.5"]
+					if !tc.valid {
+						if ok || len(c.Issues) != 1 || c.Issues[0].Model != "gpt-5.5" || !strings.Contains(c.Issues[0].Reason, "input_audio") {
+							t.Fatalf("unexpected invalid-audio result: entry=%+v issues=%+v", gpt, c.Issues)
+						}
+						return
+					}
+					if !ok || len(c.Issues) != 0 || !strings.Contains(gpt.Notes, "音频输入价") {
+						t.Fatalf("unexpected valid-audio result: entry=%+v issues=%+v", gpt, c.Issues)
+					}
+					if gpt.Price.Input != 2 || gpt.Price.Output != 10 || gpt.Price.CacheRead != 0.2 || gpt.Price.CacheWrite != 0 ||
+						gpt.Price.LongContextOver != 272000 || gpt.Price.Long == nil || gpt.Price.Long.Input != 4 {
+						t.Fatalf("text pricing changed: %+v", gpt.Price)
+					}
+				})
+			}
+		})
 	}
 }

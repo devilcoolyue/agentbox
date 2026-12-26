@@ -52,6 +52,11 @@ func devNumber(fields map[string]json.RawMessage, key string) (float64, error) {
 
 func devRates(provider, id string, fields map[string]json.RawMessage) (config.TokenRates, error) {
 	var r config.TokenRates
+	if _, ok := fields["input_audio"]; ok {
+		if _, err := devNumber(fields, "input_audio"); err != nil {
+			return r, err
+		}
+	}
 	var err error
 	if r.Input, err = devNumber(fields, "input"); err != nil {
 		return r, err
@@ -83,9 +88,15 @@ func devRates(provider, id string, fields map[string]json.RawMessage) (config.To
 	return r, nil
 }
 
-func devPrice(provider, id string, model devModel) (config.ModelPrice, error) {
-	var p config.ModelPrice
-	allowed := map[string]bool{"input": true, "output": true, "cache_read": true, "cache_write": true, "tiers": true, "context_over_200k": true}
+type devTextPrice struct {
+	config.ModelPrice
+	hasInputAudio bool
+}
+
+func devPrice(provider, id string, model devModel) (devTextPrice, error) {
+	var p devTextPrice
+	_, p.hasInputAudio = model.Cost["input_audio"]
+	allowed := map[string]bool{"input": true, "output": true, "cache_read": true, "cache_write": true, "input_audio": true, "tiers": true, "context_over_200k": true}
 	for key := range model.Cost {
 		if !allowed[key] {
 			return p, fmt.Errorf("未支持的价格字段 %s", key)
@@ -117,7 +128,7 @@ func devPrice(provider, id string, model devModel) (config.ModelPrice, error) {
 	if len(tiers) == 1 {
 		tier := tiers[0]
 		for key := range tier {
-			if key != "tier" && key != "input" && key != "output" && key != "cache_read" && key != "cache_write" {
+			if key != "tier" && key != "input" && key != "output" && key != "cache_read" && key != "cache_write" && key != "input_audio" {
 				return p, fmt.Errorf("未支持的阶梯价格字段 %s", key)
 			}
 		}
@@ -134,6 +145,8 @@ func devPrice(provider, id string, model devModel) (config.ModelPrice, error) {
 		if err != nil {
 			return p, fmt.Errorf("长上下文：%w", err)
 		}
+		_, tierAudio := tier["input_audio"]
+		p.hasInputAudio = p.hasInputAudio || tierAudio
 		p.LongContextOver, p.Long = threshold.Size, &long
 	}
 	// models.dev retains a legacy field whose name is NOT the true threshold
@@ -146,8 +159,20 @@ func devPrice(provider, id string, model devModel) (config.ModelPrice, error) {
 		if err := json.Unmarshal(legacy, &fields); err != nil {
 			return p, fmt.Errorf("旧长上下文价格格式错误")
 		}
+		for key := range fields {
+			switch key {
+			case "input", "output", "cache_read", "cache_write", "input_audio":
+			default:
+				return p, fmt.Errorf("未支持的旧长上下文价格字段 %s", key)
+			}
+		}
 		rates, err := devRates(provider, id, fields)
-		if err != nil || rates != *p.Long {
+		if err != nil {
+			return p, fmt.Errorf("旧长上下文：%w", err)
+		}
+		_, legacyAudio := fields["input_audio"]
+		p.hasInputAudio = p.hasInputAudio || legacyAudio
+		if rates != *p.Long {
 			return p, fmt.Errorf("新旧长上下文价格不一致")
 		}
 	}
@@ -170,7 +195,7 @@ func devPrice(provider, id string, model devModel) (config.ModelPrice, error) {
 	if p.Long == nil && provider == "openai" && model.Limit.Context > 400000 && !strings.HasPrefix(id, "gpt-4.1") {
 		return p, fmt.Errorf("大上下文模型缺少明确阶梯价格")
 	}
-	return p, config.ValidatePrices(map[string]config.ModelPrice{id: p})
+	return p, config.ValidatePrices(map[string]config.ModelPrice{id: p.ModelPrice})
 }
 
 // ParseModelsDev imports canonical provider IDs only. Unsupported/incomplete
@@ -211,7 +236,7 @@ func ParseModelsDev(raw []byte, fetched time.Time) (Catalog, error) {
 			} else if len(model.Modalities.Output) == 0 {
 				reason = "缺少输出类型，无法确认文本计价"
 			}
-			var price config.ModelPrice
+			var price devTextPrice
 			if reason == "" {
 				price, err = devPrice(provider, id, model)
 				if err != nil {
@@ -229,7 +254,10 @@ func ParseModelsDev(raw []byte, fetched time.Time) (Catalog, error) {
 			if provider == "openai" && price.CacheWrite == 0 && legacyOpenAI.MatchString(id) {
 				notes += "已知旧版 API 模型不单独收取缓存写入费。"
 			}
-			c.Entries[id] = Entry{Price: price, SourceURL: ModelsDevURL, Notes: notes}
+			if price.hasInputAudio {
+				notes += "源另列音频输入价，此条目仅包含文本计价。"
+			}
+			c.Entries[id] = Entry{Price: price.ModelPrice, SourceURL: ModelsDevURL, Notes: notes}
 		}
 	}
 	sort.Slice(c.Issues, func(i, j int) bool { return c.Issues[i].Model < c.Issues[j].Model })
@@ -237,7 +265,7 @@ func ParseModelsDev(raw []byte, fetched time.Time) (Catalog, error) {
 	// time and unrelated providers. Version the conversion rules as well.
 	payload, _ := json.Marshal([]any{c.Entries, c.Issues})
 	hash := sha256.Sum256(payload)
-	c.Version = "models.dev-v1-" + hex.EncodeToString(hash[:8])
+	c.Version = "models.dev-v2-" + hex.EncodeToString(hash[:8])
 	encoded, _ := json.Marshal(c)
 	return Parse(encoded, false)
 }
